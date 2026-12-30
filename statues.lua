@@ -957,7 +957,7 @@ if not file then
 refuse("persist could not find "..CONFIG.ReloadFile.." in the executor workspace, the console lists the files I can see")
 return
 end
-local ok,err=pcall(queueFn,'local p=game:GetService("Players") while not p.LocalPlayer do task.wait() end loadstring(readfile('..string.format("%q",file)..'))()')
+local ok,err=pcall(queueFn,'if getgenv().statuePersistRan then return end getgenv().statuePersistRan=true local p=game:GetService("Players") while not p.LocalPlayer do task.wait() end loadstring(readfile('..string.format("%q",file)..'))()')
 if not ok then
 refuse("queue_on_teleport failed: "..tostring(err))
 return
