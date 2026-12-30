@@ -50,7 +50,9 @@ SuperAggro=false,
 Wallless=false,
 OrbitRadius=14,
 OrbitLead=0.9,
-LiftHeight=200,
+BossPhaseWait=30,
+BossDoorWait=10,
+BossDoorTries=5,
 LeaveIfOthers=true,
 PlayerCheckDelay=3,
 RateLimitWait=60,
@@ -108,7 +110,7 @@ Arena={Center={3516,64,3546},Radius=190},
 -- SuperAggro=false: your request. Instead of luring from behind the door, you walk at the statues once, then run in a circle around the nearest one at FastWalkSpeed (OrbitRadius=14 studs, OrbitLead=0.9 radians ahead of where you are each tick, both my picks) while blasting. The door guard is off in this mode.
 -- Wallless=false: your request. Client side only. Every part named Wall or WallBlock under GeneratedMap (not inside TrapStorage, dump 01_tree names: FloorN.<piece>.Wall, EventRoom.Wall, EventRoom.Doors.WallBlock, EventRoom.DoorsExtra.WallBlock) gets CanCollide, CanQuery and CanTouch off and Transparency 1, and is restored when the option is turned off. During a fight the room's Door1 and Door2 (EventRoom.Doors and DoorsExtra, UnionOperations) are hidden the same way and restored afterwards. I used properties and not a move because those doors are driven by an AnimationController, which would put a moved part back. UNVERIFIED and doubtful: if the server computes the Soltrak hits, nothing done on your client changes them.
 -- Anchor: while Wallless is on, the fight returns to the spot you stood on when it began instead of teleporting behind the door, and the same spot is where you return after a low health recovery. The spot is also saved every time the door is opened or you are backed out behind it.
--- LiftHeight=200: your request. At low health you are teleported straight up this many studs onto a client side platform, wait there until RecoverTo, then go back to the anchor. Nothing is teleported 300 studs away for this any more.
+-- Low health: your request. Under AbortBelow you are teleported to Floor1.DungeonStart.SpawnPoint (dump 01_tree, falls back to DungeonStart.Base), wait on a client side platform until RecoverTo, then go back to the anchor. Not used in the boss fight, there it keeps attacking. The spawn point is cached the first time it is loaded, so it still works when it streams out.
 -- Statue farm ends when every statue is dead: if a fight leaves no statue alive because you killed them (a despawn does not count), the script goes back to the open world and the queue starts again. Clear dungeon does not do this.
 -- LeaveIfOthers=true, PlayerCheckDelay=3: your request. After loading into the dungeon and waiting 3 seconds, if there is any other player in the server the script goes back to the open world before starting the farms.
 -- StayClock=20: your request, the game clock hour. It is read from game.Lighting.ClockTime, a number of hours from 0 to 24 (dump 01_tree: 16.7 at scan time, and the game's own scripts compare it the same way, for example 17 <= ClockTime in 088_ClientEffects). When TeleportService reports TeleportResult.Flooded (too many teleports) and the clock is at StayClock or later, server hops and the return to the open world pause for RateLimitWait=60 seconds (my pick) and you stay where you are. Before that hour a rate limit does not pause anything, the normal retries continue. After midnight the clock restarts at 0, so the rule is off until it reaches 20 again.
@@ -130,7 +132,8 @@ Arena={Center={3516,64,3546},Radius=190},
 -- AntiIdle=true: your request. Roblox fires LocalPlayer.Idled after about 20 minutes without input. The script turns off the connections other scripts already have on it (getconnections, when your executor has it) and connects its own that taps VirtualUser (CaptureController, ClickButton2), the usual anti idle. It runs in the open world too. UNVERIFIED in this game, the game may have its own AFK check.
 -- Boss fight (clear dungeon): after every room is done, the script goes to KingsRuinsArena.Base and fights the boss, then goes back to the open world and the queue starts again. The boss is Workspace.Mobs["Elven Sorceress"] (boss dump 01_tree: a Boss BoolValue true, a real Health and MaxHealth IntValue pair 1446648 / 2000000, a Phase2 BoolValue false at scan time, Humanoid health a fake 100). BossName: that name, and any other mob that has Boss=true is also taken.
 -- Boss fight style: your request, super aggro is forced on for the whole boss fight (OrbitRadius studs circle at FastWalkSpeed around the boss, blasting Soltrak at it, Greed in hand, no door, no lure, no Height of Magic). The switch in the GUI shows ON during the boss and goes back to what it was after.
--- Phases: your request, there are two and the second has 50 percent damage reduction. The script counts the boss as dead only when the boss that died had Phase2 set to true, or when no boss showed up again BossPhaseWait=30 seconds after the first death (my pick, I do not know how the game does the switch, the dump has no boss script). BossFindTimeout=90: seconds to wait for the boss to show up at all (my pick).
+-- Boss end: your request. The boss model stays in the world after its first death, so the fight ends the moment the boss has been seen alive and then reads Health <= 0 (or the model is gone), and the script returns to the open world at once. BossFindTimeout=90: seconds to wait for a living boss (my pick).
+-- Boss door: your request, the boss is opened like the statue rooms. KingsRuinsArena.Doors has the same animation set as EventRoom.Doors (dump 01_tree), where the prompt is Doors.DoorMain.ProximityPrompt (ObjectText "Open Door", MaxActivationDistance 10.75, RequiresLineOfSight false). The arena door parts are not in the dump (streamed out), so the prompt path is UNVERIFIED. BossDoorWait=10 seconds to wait for it to load, BossDoorTries=5 attempts, both my picks.
 -- Infernal Collapse: your request, the black hole. The server tells the clients through ReplicatedStorage.Remotes.InfernalCollapse.OnClientEvent (boss dump 04_scripts): three CFrames, the start at the boss, the end 20 studs on and 40 up, and the ground point under it, and no caster name when the boss casts it (03_calls shows it about once a minute). When it fires the script teleports you to the far side of the arena, CollapseSide=0.8 of the arena radius from the arena center on the line from the black hole through the center (my pick), and holds you there, still blasting, until the black hole objects named InfernalCollapse* in workspace.Projectiles are gone, after at least CollapseMin=9 seconds and at most CollapseMax=14 (the client effect lives up to 12 seconds, my picks). Arena center and radius come from the biggest floor part under KingsRuinsArena.Arena at run time, Arena={Center,Radius} is the dump values (3516, 64, 3546 and 199) used when it is not loaded. The pull range and damage are server side and not in the dump, so I do not know if the far side is far enough. Height of Magic is ignored on purpose, your request.
 local CONFIG_FILE="statues_config.json"
 local httpService=game:GetService("HttpService")
@@ -191,6 +194,7 @@ local lastGreed=0
 local toolBusy=false
 local bossActive=false
 local bossReached=false
+local bossDoorHandled=false
 local collapseConn=nil
 local collapse=nil
 local idleConn=nil
@@ -441,28 +445,45 @@ end
 if running then note("health did not recover within "..CONFIG.RecoverTimeout.." seconds, stopped") end
 return false
 end
-local function liftAndRecover()
+local startCache=nil
+local function startSpot()
+local map=workspace:FindFirstChild("GeneratedMap")
+local floor1=map and map:FindFirstChild("Floor1")
+local start=floor1 and floor1:FindFirstChild("DungeonStart")
+local part=start and (start:FindFirstChild("SpawnPoint") or start:FindFirstChild("Base"))
+if part and part:IsA("BasePart") then
+startCache=part.Position+Vector3.new(0,3,0)
+end
+return startCache
+end
+local function recoverAtStart()
 local r=root()
 if not r then return false end
 local home=anchor or r.CFrame
 guard=nil
-local up=r.Position+Vector3.new(0,CONFIG.LiftHeight,0)
-local platform=Instance.new("Part")
+local spot=startSpot()
+local platform=nil
+if spot then
+platform=Instance.new("Part")
 platform.Anchored=true
 platform.CanCollide=true
 platform.Transparency=1
 platform.Size=Vector3.new(30,1,30)
-platform.CFrame=CFrame.new(up-Vector3.new(0,3.5,0))
+platform.CFrame=CFrame.new(spot-Vector3.new(0,3.5,0))
 platform.Parent=workspace
-r.CFrame=CFrame.new(up)
+r.CFrame=CFrame.new(spot)
 r.AssemblyLinearVelocity=Vector3.zero
+else
+note("the dungeon start is not loaded yet, recovering where you stand")
+end
 local ok,res=pcall(recover)
 r=root()
 if r then
 r.CFrame=home
 r.AssemblyLinearVelocity=Vector3.zero
 end
-platform:Destroy()
+if platform then platform:Destroy() end
+bossReached=false
 if not ok then error(res) end
 return res
 end
@@ -1982,6 +2003,81 @@ local p=c+dir*radius*CONFIG.CollapseSide
 local g=groundPoint(Vector3.new(p.X,center.Y+8,p.Z))
 return g or Vector3.new(p.X,center.Y+5,p.Z)
 end
+local function bossDoorPrompt(arena)
+local doors=arena:FindFirstChild("Doors")
+local main=doors and doors:FindFirstChild("DoorMain")
+local prompt=main and main:FindFirstChildOfClass("ProximityPrompt")
+if prompt then return prompt end
+for _,d in arena:GetDescendants() do
+if d:IsA("ProximityPrompt") and d.Parent:IsA("BasePart") and (d.ObjectText=="Open Door" or d:FindFirstAncestor("Doors")) then return d end
+end
+return nil
+end
+local function openBossDoor()
+if bossDoorHandled then return end
+local map=workspace:FindFirstChild("GeneratedMap")
+local floor3=map and map:FindFirstChild("Floor3")
+local arena=floor3 and floor3:FindFirstChild("KingsRuinsArena")
+local r=root()
+if not arena or not r then return end
+local back=r.CFrame
+local platform=Instance.new("Part")
+platform.Anchored=true
+platform.CanCollide=true
+platform.Transparency=1
+platform.Size=Vector3.new(30,1,30)
+platform.Parent=workspace
+local function stand(point)
+platform.CFrame=CFrame.new(point-Vector3.new(0,3.5,0))
+local rr=root()
+if rr then
+rr.CFrame=CFrame.new(point)
+rr.AssemblyLinearVelocity=Vector3.zero
+end
+end
+local ok,err=pcall(function()
+local prompt=bossDoorPrompt(arena)
+if not prompt then
+local doors=arena:FindFirstChild("Doors")
+if doors then
+note("the boss door is not loaded, going to it")
+stand(doors:GetPivot().Position+Vector3.new(0,3,0))
+local began=os.clock()
+while running and not prompt and os.clock()-began<CONFIG.BossDoorWait do
+task.wait(0.25)
+prompt=bossDoorPrompt(arena)
+end
+end
+end
+if not prompt then
+note("no boss door prompt found, fighting without opening one")
+elseif not fireproximityprompt then
+note("fireproximityprompt is missing, cannot open the boss door")
+else
+for _=1,CONFIG.BossDoorTries do
+if not running or not prompt.Parent or not prompt.Enabled then break end
+stand(prompt.Parent.Position+Vector3.new(0,3,0))
+task.wait(0.5)
+fireproximityprompt(prompt)
+local began=os.clock()
+while running and prompt.Parent and prompt.Enabled and os.clock()-began<2 do task.wait(0.2) end
+end
+if prompt.Parent and prompt.Enabled then
+note("the boss door prompt is still on after "..CONFIG.BossDoorTries.." tries, fighting anyway")
+else
+note("the boss door is open")
+end
+end
+end)
+platform:Destroy()
+local rr=root()
+if rr then
+rr.CFrame=back
+rr.AssemblyLinearVelocity=Vector3.zero
+end
+bossDoorHandled=true
+if not ok then note("boss door failed: "..tostring(err)) end
+end
 local function bossFight()
 local r=root()
 local c=lp.Character
@@ -2045,21 +2141,15 @@ end)
 toolBusy=false
 if not okc then note("boss Soltrak failed: "..tostring(errc)) end
 end
+openBossDoor()
 local started=os.clock()
 local boss=nil
-local phase2=false
-local deadAt=nil
+local seenAlive=false
 local dodging=false
 local dodgeAt=nil
 note("waiting for the boss")
 while running do
-if not healthy() then
-note("health is low during the boss fight, going up to recover")
-dodging=false
-if not liftAndRecover() then return end
-end
 local b=findBoss()
-if b and bossDead(b) then b=nil end
 local now=os.clock()
 local rr=root()
 if rr and collapse then
@@ -2091,12 +2181,14 @@ end
 if b then
 if boss~=b then
 boss=b
-deadAt=nil
+seenAlive=false
 note("boss found: "..b.Name)
+end
+if not bossDead(b) then
+if not seenAlive then
+seenAlive=true
 chargeUp(b)
 end
-local p2=b:FindFirstChild("Phase2")
-if p2 and p2:IsA("BoolValue") and p2.Value then phase2=true end
 local hrp=b:FindFirstChild("HumanoidRootPart")
 if hrp then
 aimShared.point=hrp.Position
@@ -2104,28 +2196,24 @@ aimShared.part=hrp
 blast:FireServer(hrp.Position)
 if not dodging then orbit(hrp) end
 end
+elseif seenAlive then
+note("the boss went down, going back to the open world")
+result=true
+return
+end
 else
 aimShared.point=nil
 aimShared.part=nil
-if boss then
+if boss and seenAlive then
+note("the boss is gone, going back to the open world")
+result=true
+return
+end
 boss=nil
-deadAt=now
-if phase2 then
-note("the boss is dead")
-result=true
+end
+if not seenAlive and now-started>=CONFIG.BossFindTimeout then
+note("no living boss showed up within "..CONFIG.BossFindTimeout.." seconds")
 return
-end
-note("the boss went down, waiting for the second phase before leaving")
-end
-if deadAt and now-deadAt>=CONFIG.BossPhaseWait then
-note("no second phase after "..CONFIG.BossPhaseWait.." seconds, counting the boss as dead")
-result=true
-return
-end
-if not deadAt and now-started>=CONFIG.BossFindTimeout then
-note("no boss showed up within "..CONFIG.BossFindTimeout.." seconds")
-return
-end
 end
 task.wait(0.125)
 end
@@ -2160,6 +2248,7 @@ while running do
 local ok,err=pcall(function()
 local list=statues()
 watchTraps()
+startSpot()
 if #list~=1 then skipIn=false end
 if #list==0 and CONFIG.CollectChests and collectStep() then return end
 if not CONFIG.StatueFarm and not CONFIG.ClearDungeon then
@@ -2197,8 +2286,8 @@ note("Character.Health not found, the health guard is off")
 end
 if hum and hum.Health>0 and not healthy() then
 skipIn=false
-note("health is under "..CONFIG.AbortBelow..", going up "..CONFIG.LiftHeight.." studs to recover")
-if not liftAndRecover() then running=false end
+note("health is under "..CONFIG.AbortBelow..", going back to the dungeon start to recover")
+if not recoverAtStart() then running=false end
 return
 end
 local need=CONFIG.ClearDungeon and 1 or 2
