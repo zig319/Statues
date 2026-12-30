@@ -1,3 +1,4 @@
+getgenv().statueSource=[===[
 local players=game:GetService("Players")
 local runService=game:GetService("RunService")
 while not players.LocalPlayer do task.wait() end
@@ -877,6 +878,13 @@ local src=ok and type(info)=="table" and info.source
 if type(src)=="string" and #src>5000 and string.find(src,"statueRun",1,true) then return src end
 return nil
 end
+local function saveSelf()
+local src=getgenv().statueSource
+if type(src)=="string" and writefile then
+return pcall(writefile,CONFIG.ReloadFile,src)
+end
+return false
+end
 local function findReloadFile()
 local name=CONFIG.ReloadFile
 local dirs={"","kings-ruin-farm/","workspace/"}
@@ -932,6 +940,7 @@ return nil
 end
 local function applyPersist()
 if not CONFIG.Persist or persistQueued then return end
+if saveSelf() then note("copied this script to "..CONFIG.ReloadFile.." in the workspace") end
 local function refuse(text)
 CONFIG.Persist=false
 refreshGui()
@@ -970,6 +979,7 @@ end
 end
 end
 local function refreshRun()
+saveSelf()
 local file=readfile and loadstring and findReloadFile()
 if not file then
 note("refresh could not find "..CONFIG.ReloadFile.." in the executor workspace, the console lists the files I can see")
@@ -1902,3 +1912,7 @@ cleanup()
 local r=root()
 if r then r.Anchored=false end
 end)
+]===]
+local fn,err=loadstring(getgenv().statueSource)
+if not fn then error("statues: "..tostring(err)) end
+fn()
