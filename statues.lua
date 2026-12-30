@@ -11,7 +11,8 @@ AbortBelow=3000,
 RecoverTo=0.9,
 RecoverTimeout=120,
 BehindDoor=8,
-DespawnBack=300,
+DespawnBack=600,
+DespawnFlip=true,
 HoldBlast=1,
 DespawnTimeout=4,
 NearDoor=40,
@@ -65,10 +66,11 @@ DespawnSafe=250,
 -- HealBelow and RecoverTo are now ratios of Character.MaxHealth, so the potions can fire.
 -- Open Door prompt: MaxActivationDistance=12, RequiresLineOfSight=false (dump 01_tree), so BehindDoor=8 is inside range and the door is now opened from behind it instead of teleporting onto it.
 -- BehindDoor=8: studs outside the door the fight teleports you to after each aggro, from the 8 in your original script, your request to stay right behind the door.
--- DespawnBack=300: your request (80 did not work), studs from the door along the room's outward axis that despawning teleports you to instead of walking. Not verified in game.
+-- DespawnBack=600: your request (80 did not work, then 300), studs from the door that despawning teleports you to instead of walking. DespawnFlip=true: your request, the wrong-way check was not flipping you, so the direction is now always the opposite of the room's computed outward direction. The check below it still runs on the flipped spot, as a safety net. Not verified in game, and I do not know if the map has floor 600 studs out.
 -- HoldBlast=1: seconds Soltrak stays equipped and blasting right after Charge before swapping to Greed. 03_calls shows 9 Blasts from Character.Soltrak in about 1 second after the Charge, then the rest from the Backpack.
 -- DespawnTimeout=4: your request, replaces DespawnWait, the same wait on every try, no longer longer on later tries. It was 5. Seconds to wait after the teleport for the statues to despawn before giving up.
 -- DespawnSafe=250: your request. The despawn is the original one again: walk at the statues once (not after a kill), teleport DespawnBack studs from the door along the room's outward direction, wait DespawnTimeout seconds for the statues to despawn, then go back to where you were. One difference: after the teleport, if any statue is closer than DespawnSafe studs to you, you were sent the wrong way, back toward the room, so you are teleported the same distance the opposite way. The two directions are also compared before the first teleport and the one farther from the statues is used if the first is under DespawnSafe.
+-- Target statue: your request. At the start of the blasting one statue (the nearest to the door) is renamed StatueTarget on your client and only that one is aimed at, so the other cannot be hit as a second target. The statue finder counts both names, so the renamed one still counts as a statue and nothing is despawned early. The names are put back when the fight ends. In clear dungeon the next statue is marked when the target dies.
 -- PotionRetry.HealthPotion=1.5: mean spacing of the 29 HealthPotion fires in the dump (03_calls, 15:16:14 to 15:16:58).
 -- PotionRetry.Ambrosia and PotionRetry.IchorChalice=5: uncalibrated, the dump shows no cooldown for them.
 -- Potion remotes: PlayerGui.Parkour.Script.{Ambrosia,HealthPotion,IchorChalice}, argument shapes from your paste and 03_calls.
@@ -277,7 +279,7 @@ local list={}
 local mobs=workspace:FindFirstChild("Mobs")
 if mobs then
 for _,m in mobs:GetChildren() do
-if m.Name=="Statue" and m:FindFirstChild("HumanoidRootPart") then
+if (m.Name=="Statue" or m.Name=="StatueTarget") and m:FindFirstChild("HumanoidRootPart") then
 local h=m:FindFirstChildOfClass("Humanoid")
 if not h or h.Health>0 then list[#list+1]=m end
 end
@@ -597,7 +599,7 @@ local y=r.Position.Y
 local function spotFor(dir)
 return safeSpot(Vector3.new(door.X,y,door.Z)+dir*CONFIG.DespawnBack,dir)
 end
-local dir=out
+local dir=CONFIG.DespawnFlip and -out or out
 local far=spotFor(dir)
 if not far or nearestStatueDistance(far)<CONFIG.DespawnSafe then
 local other=spotFor(-dir)
@@ -722,11 +724,16 @@ return true
 end
 if #statues()<needed then return true end
 local function pickTarget()
+local list=statues()
+for _,m in list do
+if m.Name=="StatueTarget" then return m end
+end
 local best,bestDist=nil,math.huge
-for _,m in statues() do
+for _,m in list do
 local d=(m.HumanoidRootPart.Position-door).Magnitude
 if d<bestDist then best,bestDist=m,d end
 end
+if best then best.Name="StatueTarget" end
 return best
 end
 local function orbit(hrp)
@@ -835,6 +842,12 @@ local savedSpeed=mine and mine.WalkSpeed
 if mine and CONFIG.SuperAggro then mine.WalkSpeed=CONFIG.FastWalkSpeed end
 setNoclip(true)
 local ok,res=pcall(fightInner,prompt,CONFIG.ClearDungeon)
+local mobsFolder=workspace:FindFirstChild("Mobs")
+if mobsFolder then
+for _,m in mobsFolder:GetChildren() do
+if m.Name=="StatueTarget" then m.Name="Statue" end
+end
+end
 if room then setDoors(room,false) end
 mine=humanoid()
 if mine and savedSpeed then mine.WalkSpeed=savedSpeed end
