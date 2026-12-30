@@ -57,11 +57,7 @@ RateLimitWait=60,
 StayClock=20,
 UpdateUrl="",
 ReleaseRetry=6,
-DespawnMaxTries=4,
-DespawnStart=2,
-OtherRoomDespawn=true,
-OtherRoomMin=100,
-DespawnPulls=5,
+DespawnSafe=250,
 }
 -- HealBelow=0.65, RecoverTo=0.9, RecoverTimeout=120, NearDoor=40, NearWait=8: my picks, uncalibrated.
 -- LureTries=5: your request (5 aggros).
@@ -72,8 +68,7 @@ DespawnPulls=5,
 -- DespawnBack=300: your request (80 did not work), studs from the door along the room's outward axis that despawning teleports you to instead of walking. Not verified in game.
 -- HoldBlast=1: seconds Soltrak stays equipped and blasting right after Charge before swapping to Greed. 03_calls shows 9 Blasts from Character.Soltrak in about 1 second after the Charge, then the rest from the Backpack.
 -- DespawnTimeout=4: your request, replaces DespawnWait, the same wait on every try, no longer longer on later tries. It was 5. Seconds to wait after the teleport for the statues to despawn before giving up.
--- OtherRoomDespawn=true, OtherRoomMin=100: your request. A despawn first teleports you behind the door of another EventRoom (an enabled door first, then the nearest one at least OtherRoomMin studs from this door, OtherRoomMin is my pick) and waits DespawnTimeout seconds. If the statues are gone you stay there, you are not sent back, and the farm carries on from that room. If they are not gone it goes on to the far teleport tries below.
--- DespawnPulls=5: your request. At the far teleport the game may move you. You are put back up to 5 times, then that try ends at once and the next one starts with no delay and no log line. Between tries there is no wait, no walk back and no walk in, so tries are only teleports. DespawnStart=2 still makes the first far try use the second try's distance, which is how attempt one is skipped.
+-- DespawnSafe=250: your request. The despawn is the original one again: walk at the statues once (not after a kill), teleport DespawnBack studs from the door along the room's outward direction, wait DespawnTimeout seconds for the statues to despawn, then go back to where you were. One difference: after the teleport, if any statue is closer than DespawnSafe studs to you, you were sent the wrong way, back toward the room, so you are teleported the same distance the opposite way. The two directions are also compared before the first teleport and the one farther from the statues is used if the first is under DespawnSafe.
 -- PotionRetry.HealthPotion=1.5: mean spacing of the 29 HealthPotion fires in the dump (03_calls, 15:16:14 to 15:16:58).
 -- PotionRetry.Ambrosia and PotionRetry.IchorChalice=5: uncalibrated, the dump shows no cooldown for them.
 -- Potion remotes: PlayerGui.Parkour.Script.{Ambrosia,HealthPotion,IchorChalice}, argument shapes from your paste and 03_calls.
@@ -110,7 +105,6 @@ DespawnPulls=5,
 -- Statue farm ends when every statue is dead: if a fight leaves no statue alive because you killed them (a despawn does not count), the script goes back to the open world and the queue starts again. Clear dungeon does not do this.
 -- LeaveIfOthers=true, PlayerCheckDelay=3: your request. After loading into the dungeon and waiting 3 seconds, if there is any other player in the server the script goes back to the open world before starting the farms.
 -- StayClock=20: your request, the game clock hour. It is read from game.Lighting.ClockTime, a number of hours from 0 to 24 (dump 01_tree: 16.7 at scan time, and the game's own scripts compare it the same way, for example 17 <= ClockTime in 088_ClientEffects). When TeleportService reports TeleportResult.Flooded (too many teleports) and the clock is at StayClock or later, server hops and the return to the open world pause for RateLimitWait=60 seconds (my pick) and you stay where you are. Before that hour a rate limit does not pause anything, the normal retries continue. After midnight the clock restarts at 0, so the rule is off until it reaches 20 again.
--- DespawnMaxTries=4, DespawnStart=2: your request, attempt 1 always failed on some rooms and attempt 2 worked, so the first attempt already uses attempt 2's distance (DespawnStart=2). After 4 tries the despawn just returns and the main loop goes on, it does not stop the script. Each far try teleports 100 studs further than the last (up to 700 more). I do not know if the distance is what makes attempt 2 work. UNVERIFIED that it helps, the dump has no despawn script.
 -- UpdateUrl: your request, a link to the raw text of the newest script. When it is set, every start downloads it and saves it as ReloadFile in the workspace, so Persist and Refresh always reload the newest version. Empty means off.
 -- Chests: Workspace.Chests.<chest>.Center.ProximityPrompt (ObjectText "Open Chest", HoldDuration 1.5, MaxActivationDistance 6) and a Claimed BoolValue (boss dump 01_tree).
 -- Mimics: Workspace.Mobs.DungeonMimicChest with a Humanoid (WalkSpeed 55, its HumanoidRootPart is Anchored in the dump), a Safe BoolValue (true at scan time) and IdleCollision.ProximityPrompt (ObjectText "Open Chest", HoldDuration 1.5, MaxActivationDistance 6), same dump.
@@ -466,7 +460,6 @@ end
 return best
 end
 local layoutNoted=setmetatable({},{__mode="k"})
-local despawnAnchors=setmetatable({},{__mode="k"})
 local function layout(prompt)
 local door=prompt.Parent.Position
 local room=prompt:FindFirstAncestor("EventRoom")
@@ -502,14 +495,6 @@ local door,out=layout(prompt)
 local base=door+out*CONFIG.BehindDoor+Vector3.new(0,3,0)
 local spot=safeSpot(base,-out) or base
 anchor=CFrame.new(spot)
-local room=prompt:FindFirstAncestor("EventRoom")
-if room and not despawnAnchors[room] then
-local dir=out
-local off=flat(spot-door)
-if off.Magnitude>1 and off:Dot(out)>0 then dir=off.Unit end
-despawnAnchors[room]={point=spot+dir*CONFIG.DespawnBack,out=dir}
-note("despawn anchor set "..CONFIG.DespawnBack.." studs behind you, away from this room's door")
-end
 r.CFrame=CFrame.new(spot)
 task.wait(0.5)
 fireproximityprompt(prompt)
@@ -590,41 +575,36 @@ if (m.HumanoidRootPart.Position-door).Magnitude<=CONFIG.NearDoor then return tru
 end
 return false
 end
-local function otherRoomDoor(prompt)
-local current=prompt:FindFirstAncestor("EventRoom")
-local map=workspace:FindFirstChild("GeneratedMap")
-if not map then return nil end
-local from=prompt.Parent.Position
-local best,bestKey=nil,nil
-for _,p in map:GetDescendants() do
-if p:IsA("ProximityPrompt") and p.ObjectText=="Open Door" and p.Parent:IsA("BasePart") then
-local room=p:FindFirstAncestor("EventRoom")
-if room and room~=current then
-local d=(p.Parent.Position-from).Magnitude
-if d>=CONFIG.OtherRoomMin then
-local key=(p.Enabled and 0 or 100000)+d
-if not bestKey or key<bestKey then best,bestKey=p,key end
-end
-end
-end
+local function nearestStatueDistance(point)
+local best=math.huge
+for _,m in statues() do
+local d=(m.HumanoidRootPart.Position-point).Magnitude
+if d<best then best=d end
 end
 return best
 end
-local function despawnInner(prompt,attempt)
+local function despawnInner(prompt,urgent,skipWalk)
 local r=root()
 if not r then return false end
-if #statues()==0 then return true end
 local door,out=layout(prompt)
-local tier=attempt+CONFIG.DespawnStart-1
-local extra=math.min((tier-1)*100,700)
-local room=prompt:FindFirstAncestor("EventRoom")
-local saved=room and despawnAnchors[room]
-local far
-if saved then
-far=safeSpot(saved.point+saved.out*extra,saved.out)
-else
-far=safeSpot(Vector3.new(door.X,r.Position.Y,door.Z)+out*(CONFIG.DespawnBack+extra),out)
-if far and room then despawnAnchors[room]={point=far,out=out} end
+if not urgent and not skipWalk then
+walkIn(door,out,true)
+r=root()
+if not r then return false end
+end
+if #statues()==0 then return true end
+local y=r.Position.Y
+local function spotFor(dir)
+return safeSpot(Vector3.new(door.X,y,door.Z)+dir*CONFIG.DespawnBack,dir)
+end
+local dir=out
+local far=spotFor(dir)
+if not far or nearestStatueDistance(far)<CONFIG.DespawnSafe then
+local other=spotFor(-dir)
+if other and (not far or nearestStatueDistance(other)>nearestStatueDistance(far)) then
+far=other
+dir=-dir
+end
 end
 if not far then
 note("a trap is in the way "..CONFIG.DespawnBack.." studs behind the door, not teleporting")
@@ -632,19 +612,22 @@ return false
 end
 r.CFrame=CFrame.new(far)
 r.AssemblyLinearVelocity=Vector3.zero
+local close=nearestStatueDistance(far)
+if #statues()>0 and close<CONFIG.DespawnSafe then
+local flip=spotFor(-dir)
+if flip then
+note("a statue is only "..math.floor(close).." studs away, that was the wrong way, going the other way")
+far=flip
+r.CFrame=CFrame.new(far)
+r.AssemblyLinearVelocity=Vector3.zero
+end
+end
 local began=os.clock()
-local pulls=0
 while running and os.clock()-began<CONFIG.DespawnTimeout do
 if #statues()==0 then return true end
-local rr=root()
-if rr and (flat(rr.Position)-flat(far)).Magnitude>15 then
-pulls=pulls+1
-if pulls>CONFIG.DespawnPulls then return false end
-rr.CFrame=CFrame.new(far)
-rr.AssemblyLinearVelocity=Vector3.zero
-end
 task.wait(0.2)
 end
+note("teleported "..CONFIG.DespawnBack.." studs from the door and the statues did not despawn")
 return false
 end
 local function despawn(prompt,urgent,skipWalk)
@@ -653,60 +636,15 @@ local r=root()
 if not r then return false end
 local home=r.CFrame
 setNoclip(true)
-local result=false
-local movedRoom=false
-local ok,err=pcall(function()
-if not urgent and not skipWalk then
-local door,out=layout(prompt)
-walkIn(door,out,true)
-end
-if #statues()==0 then
-result=true
-return
-end
-local other=CONFIG.OtherRoomDespawn and otherRoomDoor(prompt) or nil
-if other then
-local od,oout=layout(other)
-local base=od+oout*CONFIG.BehindDoor+Vector3.new(0,3,0)
-local spot=safeSpot(base,-oout) or base
-local rr=root()
-if rr then
-note("teleporting to another statue room to despawn them")
-anchor=CFrame.new(spot)
-rr.CFrame=CFrame.new(spot)
-rr.AssemblyLinearVelocity=Vector3.zero
-local began=os.clock()
-while running and os.clock()-began<CONFIG.DespawnTimeout do
-if #statues()==0 then
-result=true
-movedRoom=true
-return
-end
-task.wait(0.2)
-end
-end
-end
-local attempt=1
-while running do
-if despawnInner(prompt,attempt) then
-result=true
-return
-end
-if urgent or not healthy() then return end
-if attempt>=CONFIG.DespawnMaxTries then
-note("the statues did not despawn after "..attempt.." attempts, giving up on this despawn")
-return
-end
-attempt=attempt+1
-end
-end)
+local ok,res=pcall(despawnInner,prompt,urgent,skipWalk)
 setNoclip(false)
 r=root()
-if r and not urgent and not movedRoom then
+if r and not urgent then
 r.CFrame=home
 end
-if not ok then error(err) end
-return result
+task.wait(1)
+if not ok then error(res) end
+return res
 end
 local wrappedMouse=setmetatable({},{__mode="k"})
 local function wrapUpdateMouse(remotes)
