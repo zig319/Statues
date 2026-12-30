@@ -2330,7 +2330,7 @@ end
 openBossDoor()
 local lastDoorCheck=os.clock()
 local started=os.clock()
-local 
+local boss=nil
 local seenAlive=false
 local dodging=false
 local dodgeAt=nil
