@@ -13,7 +13,7 @@ RecoverTimeout=120,
 BehindDoor=8,
 DespawnBack=300,
 HoldBlast=1,
-DespawnWait=5,
+DespawnTimeout=4,
 NearDoor=40,
 LureTries=5,
 NearWait=8,
@@ -67,7 +67,7 @@ DespawnStart=2,
 -- BehindDoor=8: studs outside the door the fight teleports you to after each aggro, from the 8 in your original script, your request to stay right behind the door.
 -- DespawnBack=300: your request (80 did not work), studs from the door along the room's outward axis that despawning teleports you to instead of walking. Not verified in game.
 -- HoldBlast=1: seconds Soltrak stays equipped and blasting right after Charge before swapping to Greed. 03_calls shows 9 Blasts from Character.Soltrak in about 1 second after the Charge, then the rest from the Backpack.
--- DespawnWait=5: my pick, uncalibrated, seconds to wait after that teleport for the statues to despawn before giving up.
+-- DespawnTimeout=4: your request, replaces DespawnWait, the same wait on every try, no longer longer on later tries. It was 5. Seconds to wait after the teleport for the statues to despawn, seconds to wait after that teleport for the statues to despawn before giving up.
 -- PotionRetry.HealthPotion=1.5: mean spacing of the 29 HealthPotion fires in the dump (03_calls, 15:16:14 to 15:16:58).
 -- PotionRetry.Ambrosia and PotionRetry.IchorChalice=5: uncalibrated, the dump shows no cooldown for them.
 -- Potion remotes: PlayerGui.Parkour.Script.{Ambrosia,HealthPotion,IchorChalice}, argument shapes from your paste and 03_calls.
@@ -610,7 +610,7 @@ return false
 end
 r.CFrame=CFrame.new(far)
 r.AssemblyLinearVelocity=Vector3.zero
-local wait=CONFIG.DespawnWait+math.min((tier-1)*3,15)
+local wait=CONFIG.DespawnTimeout
 local began=os.clock()
 local pulls=0
 while running and os.clock()-began<wait do
