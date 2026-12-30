@@ -55,6 +55,7 @@ PlayerCheckDelay=3,
 RateLimitWait=60,
 StayClock=20,
 UpdateUrl="",
+DespawnTries=0,
 }
 -- HealBelow=0.65, RecoverTo=0.9, RecoverTimeout=120, NearDoor=40, NearWait=8: my picks, uncalibrated.
 -- LureTries=5: your request (5 aggros).
@@ -100,6 +101,7 @@ UpdateUrl="",
 -- Statue farm ends when every statue is dead: if a fight leaves no statue alive because you killed them (a despawn does not count), the script goes back to the open world and the queue starts again. Clear dungeon does not do this.
 -- LeaveIfOthers=true, PlayerCheckDelay=3: your request. After loading into the dungeon and waiting 3 seconds, if there is any other player in the server the script goes back to the open world before starting the farms.
 -- StayClock=20: your request, the game clock hour. It is read from game.Lighting.ClockTime, a number of hours from 0 to 24 (dump 01_tree: 16.7 at scan time, and the game's own scripts compare it the same way, for example 17 <= ClockTime in 088_ClientEffects). When TeleportService reports TeleportResult.Flooded (too many teleports) and the clock is at StayClock or later, server hops and the return to the open world pause for RateLimitWait=60 seconds (my pick) and you stay where you are. Before that hour a rate limit does not pause anything, the normal retries continue. After midnight the clock restarts at 0, so the rule is off until it reaches 20 again.
+-- DespawnTries=0: your request, a despawn that fails is tried again instead of stopping the script, 0 means forever. Each retry goes back to where you were, walks at the statues again, teleports 100 studs further than the last try (up to 700 more) and waits 3 seconds longer (up to 15 more). While waiting, if the game moves you more than 15 studs from the despawn spot you are teleported back to it. UNVERIFIED that either helps, the dump has no despawn script.
 -- UpdateUrl: your request, a link to the raw text of the newest script. When it is set, every start downloads it and saves it as ReloadFile in the workspace, so Persist and Refresh always reload the newest version. Empty means off.
 -- Chests: Workspace.Chests.<chest>.Center.ProximityPrompt (ObjectText "Open Chest", HoldDuration 1.5, MaxActivationDistance 6) and a Claimed BoolValue (boss dump 01_tree).
 -- Mimics: Workspace.Mobs.DungeonMimicChest with a Humanoid (WalkSpeed 55, its HumanoidRootPart is Anchored in the dump), a Safe BoolValue (true at scan time) and IdleCollision.ProximityPrompt (ObjectText "Open Chest", HoldDuration 1.5, MaxActivationDistance 6), same dump.
@@ -579,7 +581,7 @@ if (m.HumanoidRootPart.Position-door).Magnitude<=CONFIG.NearDoor then return tru
 end
 return false
 end
-local function despawnInner(prompt,urgent,skipWalk)
+local function despawnInner(prompt,urgent,skipWalk,attempt)
 local r=root()
 if not r then return false end
 local door,out=layout(prompt)
@@ -589,13 +591,14 @@ r=root()
 if not r then return false end
 end
 if #statues()==0 then return true end
+local extra=math.min((attempt-1)*100,700)
 local room=prompt:FindFirstAncestor("EventRoom")
 local saved=room and despawnAnchors[room]
 local far
 if saved then
-far=safeSpot(saved.point,saved.out)
+far=safeSpot(saved.point+saved.out*extra,saved.out)
 else
-far=safeSpot(Vector3.new(door.X,r.Position.Y,door.Z)+out*CONFIG.DespawnBack,out)
+far=safeSpot(Vector3.new(door.X,r.Position.Y,door.Z)+out*(CONFIG.DespawnBack+extra),out)
 if far and room then despawnAnchors[room]={point=far,out=out} end
 end
 if not far then
@@ -603,12 +606,21 @@ note("a trap is in the way "..CONFIG.DespawnBack.." studs behind the door, not t
 return false
 end
 r.CFrame=CFrame.new(far)
+r.AssemblyLinearVelocity=Vector3.zero
+local wait=CONFIG.DespawnWait+math.min((attempt-1)*3,15)
 local began=os.clock()
-while running and os.clock()-began<CONFIG.DespawnWait do
+local pulls=0
+while running and os.clock()-began<wait do
 if #statues()==0 then return true end
+local rr=root()
+if rr and (flat(rr.Position)-flat(far)).Magnitude>15 then
+pulls=pulls+1
+rr.CFrame=CFrame.new(far)
+rr.AssemblyLinearVelocity=Vector3.zero
+end
 task.wait(0.2)
 end
-note("teleported "..CONFIG.DespawnBack.." studs behind the door and the statues did not despawn")
+note("attempt "..attempt..": the statues did not despawn after "..wait.." seconds"..(pulls>0 and (", the game moved you "..pulls.." times, I teleported you back each time") or ""))
 return false
 end
 local function despawn(prompt,urgent,skipWalk)
@@ -617,15 +629,34 @@ local r=root()
 if not r then return false end
 local home=r.CFrame
 setNoclip(true)
-local ok,res=pcall(despawnInner,prompt,urgent,skipWalk)
+local result=false
+local ok,err=pcall(function()
+local attempt=1
+while running do
+if despawnInner(prompt,urgent,skipWalk and attempt==1,attempt) then
+result=true
+return
+end
+if urgent or not healthy() then return end
+if CONFIG.DespawnTries>0 and attempt>=CONFIG.DespawnTries then return end
+attempt=attempt+1
+note("trying the despawn again, attempt "..attempt)
+local rr=root()
+if rr then
+rr.CFrame=home
+rr.AssemblyLinearVelocity=Vector3.zero
+end
+task.wait(1)
+end
+end)
 setNoclip(false)
 r=root()
 if r and not urgent then
 r.CFrame=home
 end
 task.wait(1)
-if not ok then error(res) end
-return res
+if not ok then error(err) end
+return result
 end
 local wrappedMouse=setmetatable({},{__mode="k"})
 local function wrapUpdateMouse(remotes)
@@ -698,7 +729,8 @@ if not near and clear then
 note("no statue came to the door, killing them where they stand")
 elseif not near then
 note("no statue reached the door after "..CONFIG.LureTries.." aggros, despawning them to try again")
-return despawn(prompt)
+despawn(prompt)
+return true
 end
 if #statues()<needed then return true end
 local function pickTarget()
@@ -1843,7 +1875,7 @@ if not prompt then note("no event room door within 300 studs") running=false ret
 local skip=skipIn
 skipIn=false
 if skip then note("one statue left after the kill, teleporting back without going in") end
-if not despawn(prompt,false,skip) then running=false end
+despawn(prompt,false,skip)
 return
 end
 if CONFIG.ClearDungeon then
