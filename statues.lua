@@ -42,7 +42,7 @@ ChestTries=2,
 MimicTries=2,
 MimicDash=40,
 MimicIframeWait=8,
-MimicTimeout=30,
+MimicTimeout=12,
 HeightRetry=9.5,
 HeightHold=1,
 Persist=false,
@@ -59,6 +59,9 @@ UpdateUrl="",
 ReleaseRetry=6,
 DespawnMaxTries=4,
 DespawnStart=2,
+OtherRoomDespawn=true,
+OtherRoomMin=100,
+DespawnPulls=5,
 }
 -- HealBelow=0.65, RecoverTo=0.9, RecoverTimeout=120, NearDoor=40, NearWait=8: my picks, uncalibrated.
 -- LureTries=5: your request (5 aggros).
@@ -68,7 +71,9 @@ DespawnStart=2,
 -- BehindDoor=8: studs outside the door the fight teleports you to after each aggro, from the 8 in your original script, your request to stay right behind the door.
 -- DespawnBack=300: your request (80 did not work), studs from the door along the room's outward axis that despawning teleports you to instead of walking. Not verified in game.
 -- HoldBlast=1: seconds Soltrak stays equipped and blasting right after Charge before swapping to Greed. 03_calls shows 9 Blasts from Character.Soltrak in about 1 second after the Charge, then the rest from the Backpack.
--- DespawnTimeout=4: your request, replaces DespawnWait, the same wait on every try, no longer longer on later tries. It was 5. Seconds to wait after the teleport for the statues to despawn, seconds to wait after that teleport for the statues to despawn before giving up.
+-- DespawnTimeout=4: your request, replaces DespawnWait, the same wait on every try, no longer longer on later tries. It was 5. Seconds to wait after the teleport for the statues to despawn before giving up.
+-- OtherRoomDespawn=true, OtherRoomMin=100: your request. A despawn first teleports you behind the door of another EventRoom (an enabled door first, then the nearest one at least OtherRoomMin studs from this door, OtherRoomMin is my pick) and waits DespawnTimeout seconds. If the statues are gone you stay there, you are not sent back, and the farm carries on from that room. If they are not gone it goes on to the far teleport tries below.
+-- DespawnPulls=5: your request. At the far teleport the game may move you. You are put back up to 5 times, then that try ends at once and the next one starts with no delay and no log line. Between tries there is no wait, no walk back and no walk in, so tries are only teleports. DespawnStart=2 still makes the first far try use the second try's distance, which is how attempt one is skipped.
 -- PotionRetry.HealthPotion=1.5: mean spacing of the 29 HealthPotion fires in the dump (03_calls, 15:16:14 to 15:16:58).
 -- PotionRetry.Ambrosia and PotionRetry.IchorChalice=5: uncalibrated, the dump shows no cooldown for them.
 -- Potion remotes: PlayerGui.Parkour.Script.{Ambrosia,HealthPotion,IchorChalice}, argument shapes from your paste and 03_calls.
@@ -95,7 +100,8 @@ DespawnStart=2,
 -- Mouse redirect: Soltrak.Client (your paste) fires Blast every 0.125 s with Mouse.hit.p while the button is held, and Shoot with hit.p on release. Neither stops when the tool is unequipped, so the game keeps blasting at your mouse. While the fight is aiming, reads of Mouse.Hit, hit, Target, UnitRay, X and Y by that script return the target statue, and the UpdateMouse callback it registers returns the statue too.
 -- Still unverified: that the mouse object it reads is the same one as LocalPlayer:GetMouse(), which is what the hook compares against.
 -- StatueFarm=true: your request, default on. ClearDungeon=false: your request, turning it on turns StatueFarm off. CollectChests=false: your request.
--- GuiTransparency=0.2, ChestTries=2, MimicTries=2, MimicTimeout=30, MimicDash=40, MimicIframeWait=8: my picks, uncalibrated.
+-- GuiTransparency=0.2, ChestTries=2, MimicTries=2, MimicDash=40, MimicIframeWait=8: my picks, uncalibrated.
+-- MimicTimeout=12: your request. A mimic that is still alive after that long is renamed IgnoredMimic on your client and marked used up, so a bugged mimic the script cannot read can never pull you back to it.
 -- Mana Release: it is a Backpack tool named "Mana Release" and Data.Blessing must be "Mana Release" (boss dump 04_scripts, Mana Release.Client). Its own client script fires Backpack["Mana Release"].ServerScript.EnableA with no arguments when you click while holding it, after checks (not Knocked, Blocking, Stunned or Gripping, enough mana, a 5 second cooldown). The Release remote and writing Character.ManaRelease on your client did nothing for you, so the script now fires EnableA itself, straight from the Backpack like Height of Magic, whenever Character.ManaRelease (a BoolValue, the server sets it while the release is on, damage x1.5) is false. ReleaseRetry=6: my pick, seconds between casts, the game cooldown is 5. If two casts in a row leave it off, the next cast equips the tool first, fires, then goes back to Greed. UNVERIFIED: the server script is not in the dump, so I do not know if it accepts the call from the Backpack or what the release duration is.
 -- SuperAggro=false: your request. Instead of luring from behind the door, you walk at the statues once, then run in a circle around the nearest one at FastWalkSpeed (OrbitRadius=14 studs, OrbitLead=0.9 radians ahead of where you are each tick, both my picks) while blasting. The door guard is off in this mode.
 -- Wallless=false: your request. Client side only. Every part named Wall or WallBlock under GeneratedMap (not inside TrapStorage, dump 01_tree names: FloorN.<piece>.Wall, EventRoom.Wall, EventRoom.Doors.WallBlock, EventRoom.DoorsExtra.WallBlock) gets CanCollide, CanQuery and CanTouch off and Transparency 1, and is restored when the option is turned off. During a fight the room's Door1 and Door2 (EventRoom.Doors and DoorsExtra, UnionOperations) are hidden the same way and restored afterwards. I used properties and not a move because those doors are driven by an AnimationController, which would put a moved part back. UNVERIFIED and doubtful: if the server computes the Soltrak hits, nothing done on your client changes them.
@@ -104,7 +110,7 @@ DespawnStart=2,
 -- Statue farm ends when every statue is dead: if a fight leaves no statue alive because you killed them (a despawn does not count), the script goes back to the open world and the queue starts again. Clear dungeon does not do this.
 -- LeaveIfOthers=true, PlayerCheckDelay=3: your request. After loading into the dungeon and waiting 3 seconds, if there is any other player in the server the script goes back to the open world before starting the farms.
 -- StayClock=20: your request, the game clock hour. It is read from game.Lighting.ClockTime, a number of hours from 0 to 24 (dump 01_tree: 16.7 at scan time, and the game's own scripts compare it the same way, for example 17 <= ClockTime in 088_ClientEffects). When TeleportService reports TeleportResult.Flooded (too many teleports) and the clock is at StayClock or later, server hops and the return to the open world pause for RateLimitWait=60 seconds (my pick) and you stay where you are. Before that hour a rate limit does not pause anything, the normal retries continue. After midnight the clock restarts at 0, so the rule is off until it reaches 20 again.
--- DespawnMaxTries=4, DespawnStart=2: your request, attempt 1 always failed on some rooms and attempt 2 worked, so the first attempt already uses attempt 2's distance and wait (DespawnStart=2). After 4 tries the despawn just returns and the main loop goes on, it does not stop the script. I do not know if the distance or the longer wait is what makes attempt 2 work. A failed despawn is tried again instead of stopping the script. Each retry goes back to where you were, walks at the statues again, teleports 100 studs further than the last try (up to 700 more) and waits 3 seconds longer (up to 15 more). While waiting, if the game moves you more than 15 studs from the despawn spot you are teleported back to it. UNVERIFIED that either helps, the dump has no despawn script.
+-- DespawnMaxTries=4, DespawnStart=2: your request, attempt 1 always failed on some rooms and attempt 2 worked, so the first attempt already uses attempt 2's distance (DespawnStart=2). After 4 tries the despawn just returns and the main loop goes on, it does not stop the script. Each far try teleports 100 studs further than the last (up to 700 more). I do not know if the distance is what makes attempt 2 work. UNVERIFIED that it helps, the dump has no despawn script.
 -- UpdateUrl: your request, a link to the raw text of the newest script. When it is set, every start downloads it and saves it as ReloadFile in the workspace, so Persist and Refresh always reload the newest version. Empty means off.
 -- Chests: Workspace.Chests.<chest>.Center.ProximityPrompt (ObjectText "Open Chest", HoldDuration 1.5, MaxActivationDistance 6) and a Claimed BoolValue (boss dump 01_tree).
 -- Mimics: Workspace.Mobs.DungeonMimicChest with a Humanoid (WalkSpeed 55, its HumanoidRootPart is Anchored in the dump), a Safe BoolValue (true at scan time) and IdleCollision.ProximityPrompt (ObjectText "Open Chest", HoldDuration 1.5, MaxActivationDistance 6), same dump.
@@ -584,16 +590,31 @@ if (m.HumanoidRootPart.Position-door).Magnitude<=CONFIG.NearDoor then return tru
 end
 return false
 end
-local function despawnInner(prompt,urgent,skipWalk,attempt)
+local function otherRoomDoor(prompt)
+local current=prompt:FindFirstAncestor("EventRoom")
+local map=workspace:FindFirstChild("GeneratedMap")
+if not map then return nil end
+local from=prompt.Parent.Position
+local best,bestKey=nil,nil
+for _,p in map:GetDescendants() do
+if p:IsA("ProximityPrompt") and p.ObjectText=="Open Door" and p.Parent:IsA("BasePart") then
+local room=p:FindFirstAncestor("EventRoom")
+if room and room~=current then
+local d=(p.Parent.Position-from).Magnitude
+if d>=CONFIG.OtherRoomMin then
+local key=(p.Enabled and 0 or 100000)+d
+if not bestKey or key<bestKey then best,bestKey=p,key end
+end
+end
+end
+end
+return best
+end
+local function despawnInner(prompt,attempt)
 local r=root()
 if not r then return false end
-local door,out=layout(prompt)
-if not urgent and not skipWalk then
-walkIn(door,out,true)
-r=root()
-if not r then return false end
-end
 if #statues()==0 then return true end
+local door,out=layout(prompt)
 local tier=attempt+CONFIG.DespawnStart-1
 local extra=math.min((tier-1)*100,700)
 local room=prompt:FindFirstAncestor("EventRoom")
@@ -611,20 +632,19 @@ return false
 end
 r.CFrame=CFrame.new(far)
 r.AssemblyLinearVelocity=Vector3.zero
-local wait=CONFIG.DespawnTimeout
 local began=os.clock()
 local pulls=0
-while running and os.clock()-began<wait do
+while running and os.clock()-began<CONFIG.DespawnTimeout do
 if #statues()==0 then return true end
 local rr=root()
 if rr and (flat(rr.Position)-flat(far)).Magnitude>15 then
 pulls=pulls+1
+if pulls>CONFIG.DespawnPulls then return false end
 rr.CFrame=CFrame.new(far)
 rr.AssemblyLinearVelocity=Vector3.zero
 end
 task.wait(0.2)
 end
-note("attempt "..attempt..": the statues did not despawn after "..wait.." seconds"..(pulls>0 and (", the game moved you "..pulls.." times, I teleported you back each time") or ""))
 return false
 end
 local function despawn(prompt,urgent,skipWalk)
@@ -634,10 +654,41 @@ if not r then return false end
 local home=r.CFrame
 setNoclip(true)
 local result=false
+local movedRoom=false
 local ok,err=pcall(function()
+if not urgent and not skipWalk then
+local door,out=layout(prompt)
+walkIn(door,out,true)
+end
+if #statues()==0 then
+result=true
+return
+end
+local other=CONFIG.OtherRoomDespawn and otherRoomDoor(prompt) or nil
+if other then
+local od,oout=layout(other)
+local base=od+oout*CONFIG.BehindDoor+Vector3.new(0,3,0)
+local spot=safeSpot(base,-oout) or base
+local rr=root()
+if rr then
+note("teleporting to another statue room to despawn them")
+anchor=CFrame.new(spot)
+rr.CFrame=CFrame.new(spot)
+rr.AssemblyLinearVelocity=Vector3.zero
+local began=os.clock()
+while running and os.clock()-began<CONFIG.DespawnTimeout do
+if #statues()==0 then
+result=true
+movedRoom=true
+return
+end
+task.wait(0.2)
+end
+end
+end
 local attempt=1
 while running do
-if despawnInner(prompt,urgent,skipWalk and attempt==1,attempt) then
+if despawnInner(prompt,attempt) then
 result=true
 return
 end
@@ -647,21 +698,13 @@ note("the statues did not despawn after "..attempt.." attempts, giving up on thi
 return
 end
 attempt=attempt+1
-note("trying the despawn again, attempt "..attempt)
-local rr=root()
-if rr then
-rr.CFrame=home
-rr.AssemblyLinearVelocity=Vector3.zero
-end
-task.wait(1)
 end
 end)
 setNoclip(false)
 r=root()
-if r and not urgent then
+if r and not urgent and not movedRoom then
 r.CFrame=home
 end
-task.wait(1)
 if not ok then error(err) end
 return result
 end
@@ -1757,7 +1800,9 @@ holdGreed()
 end
 task.wait(0.125)
 end
-note("the mimic did not die within "..CONFIG.MimicTimeout.." seconds")
+note("the mimic did not die within "..CONFIG.MimicTimeout.." seconds, ignoring this one from now on")
+mimicTries[mimic]=999
+mimic.Name="IgnoredMimic"
 end)
 aimShared.point=nil
 aimShared.part=nil
