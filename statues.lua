@@ -53,6 +53,8 @@ OrbitLead=0.9,
 BossPhaseWait=30,
 BossDoorWait=10,
 BossDoorTries=5,
+BossDoorRecheck=8,
+BossRoomWait=10,
 Arrow={Flip=false},
 ArrowFollowTimeout=180,
 ArrowSight=300,
@@ -200,6 +202,8 @@ local toolBusy=false
 local bossActive=false
 local bossReached=false
 local bossDoorHandled=false
+local bossSpot=nil
+local bossSpotExact=false
 local arrowSet={}
 local arrowAdd=nil
 local arrowRemove=nil
@@ -1644,6 +1648,24 @@ end
 return best
 end
 local gateTried=setmetatable({},{__mode="k"})
+local function rememberBossRoom()
+local map=workspace:FindFirstChild("GeneratedMap")
+local floor3=map and map:FindFirstChild("Floor3")
+local arena=floor3 and floor3:FindFirstChild("KingsRuinsArena")
+if not arena then return end
+local base=arena:FindFirstChild("Base")
+if base and base:IsA("BasePart") then
+if not bossSpotExact then
+bossSpot=base.Position+Vector3.new(0,base.Size.Y/2+5,0)
+bossSpotExact=true
+note(string.format("recorded the boss room at (%.0f, %.0f, %.0f)",bossSpot.X,bossSpot.Y,bossSpot.Z))
+end
+elseif not bossSpotExact and arena:IsA("Model") then
+local first=bossSpot==nil
+bossSpot=arena:GetPivot().Position+Vector3.new(0,5,0)
+if first then note("recorded the boss room from its model position, it is not loaded yet") end
+end
+end
 local function bossStep()
 local map=workspace:FindFirstChild("GeneratedMap")
 local r=root()
@@ -1669,6 +1691,32 @@ end
 local floor3=map:FindFirstChild("Floor3")
 local arena=floor3 and floor3:FindFirstChild("KingsRuinsArena")
 local base=arena and arena:FindFirstChild("Base")
+if not base and bossSpot then
+note("the boss arena is not loaded, going to the spot recorded for it")
+local home=r.CFrame
+local platform=Instance.new("Part")
+platform.Anchored=true
+platform.CanCollide=true
+platform.Transparency=1
+platform.Size=Vector3.new(30,1,30)
+platform.CFrame=CFrame.new(bossSpot-Vector3.new(0,3.5,0))
+platform.Parent=workspace
+r.CFrame=CFrame.new(bossSpot)
+r.AssemblyLinearVelocity=Vector3.zero
+local began=os.clock()
+while running and not base and os.clock()-began<CONFIG.BossRoomWait do
+task.wait(0.25)
+local f3=map:FindFirstChild("Floor3")
+local ar=f3 and f3:FindFirstChild("KingsRuinsArena")
+base=ar and ar:FindFirstChild("Base")
+end
+platform:Destroy()
+rememberBossRoom()
+if not base then
+r=root()
+if r then r.CFrame=anchor or home end
+end
+end
 if not base then
 note("the boss arena is not loaded, cannot go to the boss room")
 return false
@@ -2280,8 +2328,9 @@ toolBusy=false
 if not okc then note("boss Soltrak failed: "..tostring(errc)) end
 end
 openBossDoor()
+local lastDoorCheck=os.clock()
 local started=os.clock()
-local boss=nil
+local 
 local seenAlive=false
 local dodging=false
 local dodgeAt=nil
@@ -2348,6 +2397,12 @@ result=true
 return
 end
 boss=nil
+if not seenAlive and os.clock()-lastDoorCheck>=CONFIG.BossDoorRecheck then
+lastDoorCheck=os.clock()
+bossDoorHandled=false
+note("no boss yet, checking the boss door again")
+openBossDoor()
+end
 end
 if not seenAlive and now-started>=CONFIG.BossFindTimeout then
 note("no living boss showed up within "..CONFIG.BossFindTimeout.." seconds")
@@ -2387,6 +2442,7 @@ local ok,err=pcall(function()
 local list=statues()
 watchTraps()
 startSpot()
+rememberBossRoom()
 if #list~=1 then skipIn=false end
 if #list==0 and CONFIG.CollectChests and collectStep() then return end
 if not CONFIG.StatueFarm and not CONFIG.ClearDungeon then
