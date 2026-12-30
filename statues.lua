@@ -56,7 +56,8 @@ PlayerCheckDelay=3,
 RateLimitWait=60,
 StayClock=20,
 UpdateUrl="",
-DespawnTries=0,
+DespawnMaxTries=4,
+DespawnStart=2,
 }
 -- HealBelow=0.65, RecoverTo=0.9, RecoverTimeout=120, NearDoor=40, NearWait=8: my picks, uncalibrated.
 -- LureTries=5: your request (5 aggros).
@@ -102,7 +103,7 @@ DespawnTries=0,
 -- Statue farm ends when every statue is dead: if a fight leaves no statue alive because you killed them (a despawn does not count), the script goes back to the open world and the queue starts again. Clear dungeon does not do this.
 -- LeaveIfOthers=true, PlayerCheckDelay=3: your request. After loading into the dungeon and waiting 3 seconds, if there is any other player in the server the script goes back to the open world before starting the farms.
 -- StayClock=20: your request, the game clock hour. It is read from game.Lighting.ClockTime, a number of hours from 0 to 24 (dump 01_tree: 16.7 at scan time, and the game's own scripts compare it the same way, for example 17 <= ClockTime in 088_ClientEffects). When TeleportService reports TeleportResult.Flooded (too many teleports) and the clock is at StayClock or later, server hops and the return to the open world pause for RateLimitWait=60 seconds (my pick) and you stay where you are. Before that hour a rate limit does not pause anything, the normal retries continue. After midnight the clock restarts at 0, so the rule is off until it reaches 20 again.
--- DespawnTries=0: your request, a despawn that fails is tried again instead of stopping the script, 0 means forever. Each retry goes back to where you were, walks at the statues again, teleports 100 studs further than the last try (up to 700 more) and waits 3 seconds longer (up to 15 more). While waiting, if the game moves you more than 15 studs from the despawn spot you are teleported back to it. UNVERIFIED that either helps, the dump has no despawn script.
+-- DespawnMaxTries=4, DespawnStart=2: your request, attempt 1 always failed on some rooms and attempt 2 worked, so the first attempt already uses attempt 2's distance and wait (DespawnStart=2). After 4 tries the despawn just returns and the main loop goes on, it does not stop the script. I do not know if the distance or the longer wait is what makes attempt 2 work. A failed despawn is tried again instead of stopping the script. Each retry goes back to where you were, walks at the statues again, teleports 100 studs further than the last try (up to 700 more) and waits 3 seconds longer (up to 15 more). While waiting, if the game moves you more than 15 studs from the despawn spot you are teleported back to it. UNVERIFIED that either helps, the dump has no despawn script.
 -- UpdateUrl: your request, a link to the raw text of the newest script. When it is set, every start downloads it and saves it as ReloadFile in the workspace, so Persist and Refresh always reload the newest version. Empty means off.
 -- Chests: Workspace.Chests.<chest>.Center.ProximityPrompt (ObjectText "Open Chest", HoldDuration 1.5, MaxActivationDistance 6) and a Claimed BoolValue (boss dump 01_tree).
 -- Mimics: Workspace.Mobs.DungeonMimicChest with a Humanoid (WalkSpeed 55, its HumanoidRootPart is Anchored in the dump), a Safe BoolValue (true at scan time) and IdleCollision.ProximityPrompt (ObjectText "Open Chest", HoldDuration 1.5, MaxActivationDistance 6), same dump.
@@ -592,7 +593,8 @@ r=root()
 if not r then return false end
 end
 if #statues()==0 then return true end
-local extra=math.min((attempt-1)*100,700)
+local tier=attempt+CONFIG.DespawnStart-1
+local extra=math.min((tier-1)*100,700)
 local room=prompt:FindFirstAncestor("EventRoom")
 local saved=room and despawnAnchors[room]
 local far
@@ -608,7 +610,7 @@ return false
 end
 r.CFrame=CFrame.new(far)
 r.AssemblyLinearVelocity=Vector3.zero
-local wait=CONFIG.DespawnWait+math.min((attempt-1)*3,15)
+local wait=CONFIG.DespawnWait+math.min((tier-1)*3,15)
 local began=os.clock()
 local pulls=0
 while running and os.clock()-began<wait do
@@ -639,7 +641,10 @@ result=true
 return
 end
 if urgent or not healthy() then return end
-if CONFIG.DespawnTries>0 and attempt>=CONFIG.DespawnTries then return end
+if attempt>=CONFIG.DespawnMaxTries then
+note("the statues did not despawn after "..attempt.." attempts, giving up on this despawn")
+return
+end
 attempt=attempt+1
 note("trying the despawn again, attempt "..attempt)
 local rr=root()
