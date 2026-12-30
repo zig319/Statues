@@ -1,0 +1,1872 @@
+local players=game:GetService("Players")
+local runService=game:GetService("RunService")
+while not players.LocalPlayer do task.wait() end
+local lp=players.LocalPlayer
+local backOff=BackOff
+if getgenv().statueRun then getgenv().statueRun.stop() end
+local CONFIG={
+HealBelow=0.65,
+AbortBelow=3000,
+RecoverTo=0.9,
+RecoverTimeout=120,
+BehindDoor=8,
+DespawnBack=300,
+HoldBlast=1,
+DespawnWait=5,
+NearDoor=40,
+LureTries=5,
+NearWait=8,
+PotionRetry={Ambrosia=5,IchorChalice=5,HealthPotion=1.5},
+Spec={Path="Players.LocalPlayer.Character.SS.ServerScript.EnableSS",Args={},Retry=10},
+GreedCheck=3,
+FastWalkSpeed=100,
+AheadTimeout=20,
+WalkInTimeout=3,
+ManaBelow=9500,
+ManaRetry=1,
+GuardDrift=10,
+DungeonPlace=139887515865806,
+OpenWorldPlace=11650685514,
+Difficulty="Medium",
+ReloadFile="statues.lua",
+TeleportRetry=5,
+QueueWait=30,
+OpenSeasons={Spring=true,Fall=true},
+Queue={Zone="Workspace.KingsRuinsTeleport.TeleportToHalloween",Position={3724.62,-409.43,6894.06}},
+StatueFarm=true,
+ClearDungeon=false,
+CollectChests=false,
+GuiTransparency=0.2,
+ChestTries=2,
+MimicTries=2,
+MimicDash=40,
+MimicIframeWait=8,
+MimicTimeout=30,
+HeightRetry=9.5,
+HeightHold=1,
+Persist=false,
+SuperAggro=false,
+Wallless=false,
+OrbitRadius=14,
+OrbitLead=0.9,
+LiftHeight=200,
+LeaveIfOthers=true,
+PlayerCheckDelay=3,
+RateLimitWait=60,
+StayClock=20,
+UpdateUrl="",
+}
+-- HealBelow=0.65, RecoverTo=0.9, RecoverTimeout=120, NearDoor=40, NearWait=8: my picks, uncalibrated.
+-- LureTries=5: your request (5 aggros).
+-- AbortBelow=3000: your request, absolute health. Real health is Character.Health / Character.MaxHealth (dump 01_tree: 7438 / 7438). Humanoid.Health is a fake 100 / 100 in this game, which is why the old 0.5 ratio never fired. It despawns, recovers and resumes.
+-- HealBelow and RecoverTo are now ratios of Character.MaxHealth, so the potions can fire.
+-- Open Door prompt: MaxActivationDistance=12, RequiresLineOfSight=false (dump 01_tree), so BehindDoor=8 is inside range and the door is now opened from behind it instead of teleporting onto it.
+-- BehindDoor=8: studs outside the door the fight teleports you to after each aggro, from the 8 in your original script, your request to stay right behind the door.
+-- DespawnBack=300: your request (80 did not work), studs from the door along the room's outward axis that despawning teleports you to instead of walking. Not verified in game.
+-- HoldBlast=1: seconds Soltrak stays equipped and blasting right after Charge before swapping to Greed. 03_calls shows 9 Blasts from Character.Soltrak in about 1 second after the Charge, then the rest from the Backpack.
+-- DespawnWait=5: my pick, uncalibrated, seconds to wait after that teleport for the statues to despawn before giving up.
+-- PotionRetry.HealthPotion=1.5: mean spacing of the 29 HealthPotion fires in the dump (03_calls, 15:16:14 to 15:16:58).
+-- PotionRetry.Ambrosia and PotionRetry.IchorChalice=5: uncalibrated, the dump shows no cooldown for them.
+-- Potion remotes: PlayerGui.Parkour.Script.{Ambrosia,HealthPotion,IchorChalice}, argument shapes from your paste and 03_calls.
+-- Equipped potions are read from Data.QTool1..3 (dump 01_tree: Ambrosia, AethericExtract, HealthPotion2 at scan time).
+-- Spec.Path and Spec.Args: the EnableSS call you pasted. The dump (02_events) lists the same remote under Backpack.SS.ServerScript, so SS is a Tool.
+-- Spec.Retry=10: uncalibrated, the dump has no cooldown or active flag for SS, so it simply re-fires on this timer.
+-- GreedCheck=3: your request, seconds between Greed checks. Greed is equipped only while a statue is spawned in and unequipped when none is. SSJ also fires only while a statue is spawned in.
+-- FastWalkSpeed=100: your request, used while walking at the statues on the first lure of each fight or despawn.
+-- WalkInTimeout=3: your request, seconds of walking at the statues before going straight ahead.
+-- ManaBelow=9500: your request. ManaRetry=1: my pick, uncalibrated, seconds between AethericExtract fires (no call or cooldown for it in the dump).
+-- Mana is read from Data.Mana (IntValue, dump 01_tree: Mana=435, MaxMana=9948 at scan time).
+-- AethericExtract remote: PlayerGui.Parkour.Script.AethericExtract, the call you pasted.
+-- AheadTimeout=20: my pick, uncalibrated, seconds to keep walking straight ahead when the statues did not move.
+-- DungeonPlace=139887515865806: PlaceId of the first dump (report.txt, game Gates). OpenWorldPlace=11650685514: the PlaceId of your second dump, taken where you said the open world is. 6198225400 was wrong: it is the Return to Main Menu teleport (script 215_LocalScript), your report says it lands on the menu.
+-- Difficulty="Medium": your request. The vote is pressed through the buttons PlayerGui.SetDifficulty.DifficultyFrame.{Easy,Medium,Hard,Nightmare,Vote} (dump 01_tree and 02_events). The dump has no captured vote remote, so it clicks the GUI.
+-- ReloadFile="statues.lua": my pick. Save this script under that name in the executor workspace, the Persist button needs it to start the script again after a teleport.
+-- Persist=false: your request, the GUI button replaces the automatic restart. When on it calls queue_on_teleport with loadstring(readfile(ReloadFile))(), like keepIY, and the setting is saved in the config file so each new instance queues itself again.
+-- TeleportRetry=5, QueueWait=30: my picks, uncalibrated. QueueWait is how long to wait in the queue zone before treating the ruins as not open and hopping servers (you said the countdown is 15 seconds, then it teleports).
+-- OpenSeasons={Spring,Fall}: your request, the ruins queue is only open in those seasons. The season is read from Workspace.Effects.Season (StringValue, dump 01_tree of the dungeon place: "Summer" at scan time; the values Spring, Summer, Fall, Winter match the folder names under ReplicatedStorage.Create.Skyboxes.Day). I have not seen that value in the open world place, so if it is missing there the check is skipped with a notice.
+-- Queue.Zone=Workspace.KingsRuinsTeleport.TeleportToHalloween: from your console output while standing in the queue: part at (3725.56, -412.93, 6895.33), size 37 x 1 x 32, CanCollide=true, CanTouch=true, your root was at (3724.62, -409.43, 6894.06). The script stands on top of it (half its height plus 3 studs above its center, which gives -409.43, the same height you stood at). Queue.Position={x,y,z} is your root position from the same console output (3724.62, -409.43, 6894.06), used when the part has not streamed in yet, so the first teleport does not wait for it. The open world step now teleports first, before the season wait, and puts you back on the pad whenever you are more than 12 studs off it (the game may move you after loading). The QueueWait timer starts at the first teleport.
+-- Path is a dotted path from game, LocalPlayer and Character are resolved for you. Spec stays off if Path or Retry is nil.
+-- GuardDrift=10: my pick, uncalibrated, studs you may move from your standing spot behind the door before the guard teleports you back. The dump has no statue grab data (no Statue model, remote or script), so the guard only sees that you moved, not what moved you.
+-- iFrame: fired every 0.5 seconds from PlayerGui.Parkour.Script.iFrame (your paste, remote confirmed in dump 02_events). Your paste had the same loop twice, the second could never run, so it is one loop here.
+-- Mouse redirect: Soltrak.Client (your paste) fires Blast every 0.125 s with Mouse.hit.p while the button is held, and Shoot with hit.p on release. Neither stops when the tool is unequipped, so the game keeps blasting at your mouse. While the fight is aiming, reads of Mouse.Hit, hit, Target, UnitRay, X and Y by that script return the target statue, and the UpdateMouse callback it registers returns the statue too.
+-- Still unverified: that the mouse object it reads is the same one as LocalPlayer:GetMouse(), which is what the hook compares against.
+-- StatueFarm=true: your request, default on. ClearDungeon=false: your request, turning it on turns StatueFarm off. CollectChests=false: your request.
+-- GuiTransparency=0.2, ChestTries=2, MimicTries=2, MimicTimeout=30, MimicDash=40, MimicIframeWait=8: my picks, uncalibrated.
+-- Mana Release: Character.ManaRelease is a BoolValue (dump 01_tree: true at scan time, false on StarterCharacter, and the damage script multiplies damage by 1.5 while it is true). The Release remote did not work for you, so the script now sets the value to true itself on your client every 0.5 seconds. UNVERIFIED: that only changes your client's copy of the value, so it only helps if the game reads it on the client.
+-- SuperAggro=false: your request. Instead of luring from behind the door, you walk at the statues once, then run in a circle around the nearest one at FastWalkSpeed (OrbitRadius=14 studs, OrbitLead=0.9 radians ahead of where you are each tick, both my picks) while blasting. The door guard is off in this mode.
+-- Wallless=false: your request. Client side only. Every part named Wall or WallBlock under GeneratedMap (not inside TrapStorage, dump 01_tree names: FloorN.<piece>.Wall, EventRoom.Wall, EventRoom.Doors.WallBlock, EventRoom.DoorsExtra.WallBlock) gets CanCollide, CanQuery and CanTouch off and Transparency 1, and is restored when the option is turned off. During a fight the room's Door1 and Door2 (EventRoom.Doors and DoorsExtra, UnionOperations) are hidden the same way and restored afterwards. I used properties and not a move because those doors are driven by an AnimationController, which would put a moved part back. UNVERIFIED and doubtful: if the server computes the Soltrak hits, nothing done on your client changes them.
+-- Anchor: while Wallless is on, the fight returns to the spot you stood on when it began instead of teleporting behind the door, and the same spot is where you return after a low health recovery. The spot is also saved every time the door is opened or you are backed out behind it.
+-- LiftHeight=200: your request. At low health you are teleported straight up this many studs onto a client side platform, wait there until RecoverTo, then go back to the anchor. Nothing is teleported 300 studs away for this any more.
+-- Statue farm ends when every statue is dead: if a fight leaves no statue alive because you killed them (a despawn does not count), the script goes back to the open world and the queue starts again. Clear dungeon does not do this.
+-- LeaveIfOthers=true, PlayerCheckDelay=3: your request. After loading into the dungeon and waiting 3 seconds, if there is any other player in the server the script goes back to the open world before starting the farms.
+-- StayClock=20: your request, the game clock hour. It is read from game.Lighting.ClockTime, a number of hours from 0 to 24 (dump 01_tree: 16.7 at scan time, and the game's own scripts compare it the same way, for example 17 <= ClockTime in 088_ClientEffects). When TeleportService reports TeleportResult.Flooded (too many teleports) and the clock is at StayClock or later, server hops and the return to the open world pause for RateLimitWait=60 seconds (my pick) and you stay where you are. Before that hour a rate limit does not pause anything, the normal retries continue. After midnight the clock restarts at 0, so the rule is off until it reaches 20 again.
+-- UpdateUrl: your request, a link to the raw text of the newest script. When it is set, every start downloads it and saves it as ReloadFile in the workspace, so Persist and Refresh always reload the newest version. Empty means off.
+-- Chests: Workspace.Chests.<chest>.Center.ProximityPrompt (ObjectText "Open Chest", HoldDuration 1.5, MaxActivationDistance 6) and a Claimed BoolValue (boss dump 01_tree).
+-- Mimics: Workspace.Mobs.DungeonMimicChest with a Humanoid (WalkSpeed 55, its HumanoidRootPart is Anchored in the dump), a Safe BoolValue (true at scan time) and IdleCollision.ProximityPrompt (ObjectText "Open Chest", HoldDuration 1.5, MaxActivationDistance 6), same dump.
+-- Mimic fight order, from your description: open it like a chest through that prompt, dash away the second it opens, then keep blasting it with Soltrak the whole time (Soltrak is charged once, then the aim redirect stays on the mimic until it dies, it is never switched off in between, and the script also fires Blast at it every 0.125 seconds). Height of Magic is the only thing that waits for the mimic to move, because of the mimic's iframes: it is cast only after the mimic root has moved 3 studs, or after MimicIframeWait seconds. "Opened" is detected by Safe turning false, the prompt turning off or the root unanchoring, any one of them. Which of those the game really does is not in the dump, so if none happens the prompt is held as a fallback after 2 seconds and the fight starts anyway.
+-- Mimic position: one teleport to open it, on the ground. A raycast straight down finds the floor under the prompt (your character and the Mobs folder are ignored) and you are placed at that height plus HipHeight plus half the root height. After that there are no teleports during the fight.
+-- Dash: the game's own dash runs from PlayerGui.Parkour.Parkour, a LocalScript that is not in the dump, and fires Dash, PlayAnimation("Teleport"), LightDash2, iFrame, ZDashEnd and DashEnd (03_calls 15:17:01 to 15:17:03). Its movement cannot be triggered from here, so the dash is a run at FastWalkSpeed to a ground point MimicDash=40 studs behind the mimic (opposite its LookVector, or straight away from it if that is unknown), once, with MoveTo and no teleport, giving up after 2 seconds. iFrame is already fired every 0.5 seconds by the loop above.
+-- MimicIframeWait=8: the mimic has iframes when it first opens (your report). The script waits until the mimic root has moved more than 3 studs from where it was when you opened it, or this many seconds, whichever comes first, before the first cast.
+-- Height of Magic: Players.LocalPlayer.Backpack.HeightofMagic.ServerScript.Charge:FireServer() with no arguments, your paste. It is equipped first now. The client script (04_scripts) needs Sorcery in a magic slot, 250 mana, the spell in Data.Tool1..3, and uses PvPCD(9) as its cooldown.
+-- Greed during chests and mimics: your request, because of traps and grabs. Greed is equipped before each chest and before each mimic and stays in your hand, the toolBusy flag stops the Greed check from unequipping it while there are no statues. A mimic fight swaps to Height of Magic only for the cast, since you can hold one tool at a time: it equips Height, fires Charge, keeps Height out for HeightHold=1 second, then swaps back to Greed. HeightHold is my pick, uncalibrated, the dump does not say how long the cast needs the tool in hand.
+-- HeightRetry=9.5: a guess, the PvPCD function is not in the dump.
+-- Clear dungeon fights differently from the statue farm: it never lures two statues or despawns the last one. It keeps blasting the statue nearest the door, one at a time, until none are left, then marks the room done and moves to the next door. If no statue comes to the door it kills them where they stand instead of despawning them. Dump 01_tree shows rooms with TotalMobs 1 or 2 and DefeatedMobs 0, so I assume a room needs every statue dead, which is not confirmed. A room is skipped once its Complete value is true, its door prompt is off, or the script marked it done.
+-- Clear dungeon: rooms are GeneratedMap.FloorN.EventRoom, each with a Complete BoolValue and TotalMobs and DefeatedMobs IntValues. Each floor has ExitRoom.Gate.DoorMain.ProximityPrompt. The boss room is GeneratedMap.Floor3.KingsRuinsArena (boss dump 01_tree).
+-- How floors connect (what the gate does, how you get to Floor3) is NOT in the dump, so the last step simply teleports onto KingsRuinsArena.Base. UNVERIFIED.
+-- Refresh button: saves the current settings to the config file, stops this run, then starts the script again with loadstring(readfile(ReloadFile))(), so it needs the same statues.lua file in the executor workspace as Persist. The new run reads the saved settings, so the toggles you changed carry over.
+-- Config file: statues_config.json in the executor workspace, written with the defaults on the first run and updated whenever you press a GUI toggle. Edit it and re-run to change any value above.
+local CONFIG_FILE="statues_config.json"
+local httpService=game:GetService("HttpService")
+local function mergeConfig(dst,src)
+for k,v in src do
+if type(v)=="table" and type(dst[k])=="table" then
+mergeConfig(dst[k],v)
+elseif dst[k]==nil or type(dst[k])==type(v) then
+dst[k]=v
+end
+end
+end
+local function saveConfig()
+if not writefile then return false end
+local ok=pcall(function()
+writefile(CONFIG_FILE,httpService:JSONEncode(CONFIG))
+end)
+return ok
+end
+if isfile and readfile then
+if isfile(CONFIG_FILE) then
+local ok,decoded=pcall(function()
+return httpService:JSONDecode(readfile(CONFIG_FILE))
+end)
+if ok and type(decoded)=="table" then
+mergeConfig(CONFIG,decoded)
+else
+warn("statues: "..CONFIG_FILE.." could not be read, using the defaults")
+end
+else
+saveConfig()
+end
+end
+if CONFIG.ClearDungeon then CONFIG.StatueFarm=false end
+local running=true
+local alive=true
+local traps={}
+local addConn,removeConn
+local lastDoorPos=nil
+local lastDoorOut=nil
+local lastState=nil
+local guard=nil
+local anchor=nil
+local allKilled=false
+local rateLimitedAt=-1000
+local wallOriginals=setmetatable({},{__mode="k"})
+local doorOriginals=setmetatable({},{__mode="k"})
+local wallConn=nil
+local wallMap=nil
+local restoreWalls=function() end
+local lastPull=0
+local noclipOn=false
+local noclipConn=nil
+local noclipOriginal={}
+local lastPotion={}
+local lastSpec=nil
+local lastGreed=0
+local toolBusy=false
+local specNoted=false
+local leaving=false
+local seasonNoted=false
+local healthNoted=false
+local skipIn=false
+local persistQueued=false
+local statusLabel=nil
+local guiRoot=nil
+local guiConn=nil
+local refreshGui=function() end
+local function setStatus(text)
+if statusLabel then pcall(function() statusLabel.Text=text end) end
+end
+local function note(text)
+warn("statues: "..text)
+setStatus(text)
+pcall(function()
+game:GetService("StarterGui"):SetCore("SendNotification",{Title="Statues",Text=text,Duration=6})
+end)
+end
+local function setNoclip(on)
+if on==noclipOn then return end
+noclipOn=on
+if on then
+noclipConn=runService.Stepped:Connect(function()
+local c=lp.Character
+if not c then return end
+for _,p in c:GetDescendants() do
+if p:IsA("BasePart") then
+if noclipOriginal[p]==nil then noclipOriginal[p]=p.CanCollide end
+p.CanCollide=false
+end
+end
+end)
+else
+if noclipConn then noclipConn:Disconnect() noclipConn=nil end
+for p,was in noclipOriginal do
+if p.Parent then p.CanCollide=was end
+end
+noclipOriginal={}
+end
+end
+local function cleanup()
+if addConn then addConn:Disconnect() addConn=nil end
+if removeConn then removeConn:Disconnect() removeConn=nil end
+setNoclip(false)
+end
+local aimShared=getgenv().statueAimShared
+if not aimShared then
+aimShared={point=nil,part=nil}
+getgenv().statueAimShared=aimShared
+end
+getgenv().statueRun={stop=function()
+running=false alive=false leaving=false aimShared.point=nil aimShared.part=nil
+restoreWalls()
+if guiConn then guiConn:Disconnect() guiConn=nil end
+if guiRoot then guiRoot:Destroy() guiRoot=nil statusLabel=nil end
+cleanup()
+end}
+local function flat(v)
+return Vector3.new(v.X,0,v.Z)
+end
+local function isTrap(d)
+return d:IsA("Model") and d.Parent~=nil and d.Parent.Name=="TrapStorage"
+end
+local function watchTraps()
+local map=workspace:FindFirstChild("GeneratedMap")
+if addConn or not map then return end
+for _,d in map:GetDescendants() do
+if isTrap(d) then traps[d]=true end
+end
+addConn=map.DescendantAdded:Connect(function(d)
+if isTrap(d) then traps[d]=true end
+end)
+removeConn=map.DescendantRemoving:Connect(function(d)
+traps[d]=nil
+end)
+end
+local function inTrap(point)
+for m in traps do
+if m.Parent and (m:GetPivot().Position-point).Magnitude<250 then
+local cf,size=m:GetBoundingBox()
+local rel=cf:PointToObjectSpace(point)
+if math.abs(rel.X)<=size.X/2+15 and math.abs(rel.Y)<=size.Y/2+15 and math.abs(rel.Z)<=size.Z/2+15 then return true end
+end
+end
+return false
+end
+local function safeSpot(base,nudge)
+for k=0,3 do
+local p=base+nudge*k*20
+if not inTrap(p) then return p end
+end
+return nil
+end
+local function statues()
+local list={}
+local mobs=workspace:FindFirstChild("Mobs")
+if mobs then
+for _,m in mobs:GetChildren() do
+if m.Name=="Statue" and m:FindFirstChild("HumanoidRootPart") then
+local h=m:FindFirstChildOfClass("Humanoid")
+if not h or h.Health>0 then list[#list+1]=m end
+end
+end
+end
+return list
+end
+local function root()
+local c=lp.Character
+return c and c:FindFirstChild("HumanoidRootPart")
+end
+local function humanoid()
+local c=lp.Character
+return c and c:FindFirstChildOfClass("Humanoid")
+end
+local function health()
+local c=lp.Character
+local cur=c and c:FindFirstChild("Health")
+local max=c and c:FindFirstChild("MaxHealth")
+if cur and max then return cur.Value,max.Value end
+return nil,nil
+end
+local function potionRemote(name)
+local gui=lp:FindFirstChild("PlayerGui")
+local parkour=gui and gui:FindFirstChild("Parkour")
+local holder=parkour and parkour:FindFirstChild("Script")
+return holder and holder:FindFirstChild(name)
+end
+local function equippedPotions()
+local list={}
+local data=lp:FindFirstChild("Data")
+if not data then return list end
+for i=1,3 do
+local slot=data:FindFirstChild("QTool"..i)
+if slot and slot.Value~="" then list[#list+1]=slot.Value end
+end
+return list
+end
+local function usePotion(item)
+local data=lp:FindFirstChild("Data")
+local key,remote,arg
+if item=="Ambrosia" or item=="IchorChalice" then
+key=item
+remote=potionRemote(item)
+elseif string.sub(item,1,12)=="HealthPotion" then
+key="HealthPotion"
+remote=potionRemote("HealthPotion")
+arg=item
+local count=data and data:FindFirstChild(item)
+if count and count.Value<=0 then return false end
+else
+return false
+end
+if not remote then return false end
+local now=os.clock()
+if lastPotion[item] and now-lastPotion[item]<CONFIG.PotionRetry[key] then return false end
+lastPotion[item]=now
+if arg then remote:FireServer(arg) else remote:FireServer() end
+return true
+end
+local function heal()
+for _,item in equippedPotions() do
+usePotion(item)
+end
+end
+local function resolvePath(path)
+local node=game
+for part in string.gmatch(path,"[^%.]+") do
+if part=="LocalPlayer" then
+node=lp
+elseif part=="Character" then
+node=lp.Character
+else
+node=node and node:FindFirstChild(part)
+end
+end
+return node
+end
+local function findTool(name)
+local c=lp.Character
+return (c and c:FindFirstChild(name)) or lp.Backpack:FindFirstChild(name)
+end
+local function keepGreed()
+if toolBusy then return end
+local c=lp.Character
+local hum=humanoid()
+if not c or not hum or hum.Health<=0 then return end
+local held=c:FindFirstChild("Greed")
+if #statues()>0 then
+if held then return end
+local greed=lp.Backpack:FindFirstChild("Greed")
+if greed then hum:EquipTool(greed) end
+elseif held then
+hum:UnequipTools()
+end
+end
+local function useSpec()
+local s=CONFIG.Spec
+if not s.Path or not s.Retry then
+if not specNoted then
+specNoted=true
+note("SSJ spec is not set up in CONFIG.Spec, skipping it")
+end
+return
+end
+local now=os.clock()
+if #statues()==0 or toolBusy or (lastSpec and now-lastSpec<s.Retry) then return end
+local c=lp.Character
+local hum=humanoid()
+local tool=findTool("SS")
+if not c or not hum or not tool then return end
+toolBusy=true
+local ok,err=pcall(function()
+if tool.Parent~=c then
+hum:EquipTool(tool)
+task.wait(0.3)
+end
+local remote=resolvePath(s.Path)
+if remote then
+lastSpec=os.clock()
+remote:FireServer(unpack(s.Args))
+end
+task.wait(0.2)
+end)
+toolBusy=false
+keepGreed()
+if not ok then note("spec failed: "..tostring(err)) end
+end
+local function healthy()
+local cur=health()
+return cur==nil or cur>CONFIG.AbortBelow
+end
+local function recover()
+note("health is low, waiting for the potions and regen")
+local began=os.clock()
+while running and os.clock()-began<CONFIG.RecoverTimeout do
+local cur,max=health()
+if cur==nil or cur>=max*CONFIG.RecoverTo then return true end
+task.wait(0.5)
+end
+if running then note("health did not recover within "..CONFIG.RecoverTimeout.." seconds, stopped") end
+return false
+end
+local function liftAndRecover()
+local r=root()
+if not r then return false end
+local home=anchor or r.CFrame
+guard=nil
+local up=r.Position+Vector3.new(0,CONFIG.LiftHeight,0)
+local platform=Instance.new("Part")
+platform.Anchored=true
+platform.CanCollide=true
+platform.Transparency=1
+platform.Size=Vector3.new(30,1,30)
+platform.CFrame=CFrame.new(up-Vector3.new(0,3.5,0))
+platform.Parent=workspace
+r.CFrame=CFrame.new(up)
+r.AssemblyLinearVelocity=Vector3.zero
+local ok,res=pcall(recover)
+r=root()
+if r then
+r.CFrame=home
+r.AssemblyLinearVelocity=Vector3.zero
+end
+platform:Destroy()
+if not ok then error(res) end
+return res
+end
+local function nearestDoor(maxDist,needEnabled)
+local r=root()
+local map=workspace:FindFirstChild("GeneratedMap")
+if not r or not map then return nil end
+local best,bestDist=nil,maxDist
+for _,p in map:GetDescendants() do
+if p:IsA("ProximityPrompt") and p.ObjectText=="Open Door" and p:FindFirstAncestor("EventRoom") and p.Parent:IsA("BasePart") and (p.Enabled or not needEnabled) then
+local d=(p.Parent.Position-r.Position).Magnitude
+if d<bestDist then best,bestDist=p,d end
+end
+end
+return best
+end
+local layoutNoted=setmetatable({},{__mode="k"})
+local despawnAnchors=setmetatable({},{__mode="k"})
+local function layout(prompt)
+local door=prompt.Parent.Position
+local room=prompt:FindFirstAncestor("EventRoom")
+if not room then return door,Vector3.new(0,0,1) end
+local look=room:GetPivot().LookVector
+look=Vector3.new(look.X,0,look.Z)
+if look.Magnitude<0.1 then look=Vector3.new(0,0,-1) end
+look=look.Unit
+local sign
+local byName
+if prompt:FindFirstAncestor("DoorsExtra") then byName=1 elseif prompt:FindFirstAncestor("Doors") then byName=-1 end
+local ground=room:FindFirstChild("Ground")
+local byGround
+if ground and ground:IsA("BasePart") then
+local d=(ground.Position-door):Dot(look)
+if math.abs(d)>20 then byGround=d>0 and -1 or 1 end
+end
+sign=byGround or byName
+if not sign then
+local toDoor=door-room:GetBoundingBox().Position
+sign=flat(toDoor):Dot(look)>=0 and 1 or -1
+end
+if byGround and byName and byGround~=byName and not layoutNoted[room] then
+layoutNoted[room]=true
+warn("statues: the door name says outside is "..(byName>0 and "forward" or "backward").." but the room floor says "..(byGround>0 and "forward" or "backward")..", using the floor")
+end
+return door,look*sign
+end
+local function openDoor(prompt)
+local r=root()
+if not r or not fireproximityprompt then return false end
+local door,out=layout(prompt)
+local base=door+out*CONFIG.BehindDoor+Vector3.new(0,3,0)
+local spot=safeSpot(base,-out) or base
+anchor=CFrame.new(spot)
+local room=prompt:FindFirstAncestor("EventRoom")
+if room and not despawnAnchors[room] then
+local dir=out
+local off=flat(spot-door)
+if off.Magnitude>1 and off:Dot(out)>0 then dir=off.Unit end
+despawnAnchors[room]={point=spot+dir*CONFIG.DespawnBack,out=dir}
+note("despawn anchor set "..CONFIG.DespawnBack.." studs behind you, away from this room's door")
+end
+r.CFrame=CFrame.new(spot)
+task.wait(0.5)
+fireproximityprompt(prompt)
+for _=1,12 do
+if #statues()>0 then return true end
+task.wait(0.5)
+end
+return false
+end
+local function walkTo(point,timeout)
+local hum=humanoid()
+if not hum then return false end
+local began=os.clock()
+while running and os.clock()-began<timeout do
+local r=root()
+if not r then return false end
+if (flat(r.Position)-flat(point)).Magnitude<=3 then return true end
+hum:MoveTo(point)
+task.wait(0.1)
+end
+return false
+end
+local function walkIn(door,out,fast)
+local hum=humanoid()
+local r=root()
+if not hum or not r then return false end
+local saved=hum.WalkSpeed
+if fast then hum.WalkSpeed=CONFIG.FastWalkSpeed end
+local start={}
+local began=os.clock()
+local function anyMoved()
+for _,m in statues() do
+local p=m.HumanoidRootPart.Position
+if start[m]==nil then start[m]=p end
+if os.clock()-began>0.5 and (p-start[m]).Magnitude>3 then return true end
+end
+return false
+end
+local function body()
+while running and os.clock()-began<CONFIG.WalkInTimeout do
+r=root()
+if not r then return false end
+if anyMoved() then return true end
+local nearest,best=nil,math.huge
+for _,m in statues() do
+local d=(m.HumanoidRootPart.Position-r.Position).Magnitude
+if d<best then nearest,best=m,d end
+end
+if not nearest then return false end
+if not healthy() then return false end
+if best<10 then return true end
+hum:MoveTo(nearest.HumanoidRootPart.Position)
+task.wait(0.1)
+end
+note("the statues did not move after "..CONFIG.WalkInTimeout.." seconds of walking at them, going straight ahead until they do")
+local ahead=Vector3.new(-out.X,0,-out.Z)
+local aheadBegan=os.clock()
+while running and os.clock()-aheadBegan<CONFIG.AheadTimeout do
+r=root()
+if not r then return false end
+if anyMoved() then return true end
+if #statues()==0 then return false end
+if not healthy() then return false end
+hum:MoveTo(r.Position+ahead*20)
+task.wait(0.1)
+end
+note("the statues still did not move after going straight ahead")
+return true
+end
+local ok,res=pcall(body)
+hum.WalkSpeed=saved
+if not ok then error(res) end
+return res
+end
+local function statuesNearDoor(door)
+for _,m in statues() do
+if (m.HumanoidRootPart.Position-door).Magnitude<=CONFIG.NearDoor then return true end
+end
+return false
+end
+local function despawnInner(prompt,urgent,skipWalk)
+local r=root()
+if not r then return false end
+local door,out=layout(prompt)
+if not urgent and not skipWalk then
+walkIn(door,out,true)
+r=root()
+if not r then return false end
+end
+if #statues()==0 then return true end
+local room=prompt:FindFirstAncestor("EventRoom")
+local saved=room and despawnAnchors[room]
+local far
+if saved then
+far=safeSpot(saved.point,saved.out)
+else
+far=safeSpot(Vector3.new(door.X,r.Position.Y,door.Z)+out*CONFIG.DespawnBack,out)
+if far and room then despawnAnchors[room]={point=far,out=out} end
+end
+if not far then
+note("a trap is in the way "..CONFIG.DespawnBack.." studs behind the door, not teleporting")
+return false
+end
+r.CFrame=CFrame.new(far)
+local began=os.clock()
+while running and os.clock()-began<CONFIG.DespawnWait do
+if #statues()==0 then return true end
+task.wait(0.2)
+end
+note("teleported "..CONFIG.DespawnBack.." studs behind the door and the statues did not despawn")
+return false
+end
+local function despawn(prompt,urgent,skipWalk)
+guard=nil
+local r=root()
+if not r then return false end
+local home=r.CFrame
+setNoclip(true)
+local ok,res=pcall(despawnInner,prompt,urgent,skipWalk)
+setNoclip(false)
+r=root()
+if r and not urgent then
+r.CFrame=home
+end
+task.wait(1)
+if not ok then error(res) end
+return res
+end
+local wrappedMouse=setmetatable({},{__mode="k"})
+local function wrapUpdateMouse(remotes)
+local um=remotes and remotes:FindFirstChild("UpdateMouse")
+if not um or wrappedMouse[um] or not getcallbackvalue then return end
+wrappedMouse[um]=true
+local original=getcallbackvalue(um,"OnClientInvoke")
+um.OnClientInvoke=function(...)
+if aimShared.point then return aimShared.point end
+if original then return original(...) end
+end
+end
+local function fightInner(prompt,clear)
+local needed=clear and 1 or 2
+local superAggro=CONFIG.SuperAggro
+local r=root()
+local c=lp.Character
+local hum=humanoid()
+local data=lp:FindFirstChild("Data")
+if not r or not hum or not data then note("no character or Data folder") return false end
+local sorcery=data.Magic1.Value=="Sorcery" or data.Magic2.Value=="Sorcery" or data.Magic3.Value=="Sorcery"
+if not sorcery then note("Soltrak needs Sorcery in a magic slot") return false end
+local soltrak=c:FindFirstChild("Soltrak") or lp.Backpack:FindFirstChild("Soltrak")
+local greed=c:FindFirstChild("Greed") or lp.Backpack:FindFirstChild("Greed")
+if not soltrak or not greed then note("Soltrak and Greed must both be in the Backpack") return false end
+if data.Authority.Value~="Greed" then note("Data.Authority is "..tostring(data.Authority.Value)..", Greed immunity may not apply") end
+local remotes=soltrak:FindFirstChild("ServerScript")
+local charge=remotes and remotes:FindFirstChild("Charge")
+local blast=remotes and remotes:FindFirstChild("Blast")
+local shoot=remotes and remotes:FindFirstChild("Shoot")
+if not charge or not blast or not shoot then note("Soltrak remotes not found") return false end
+wrapUpdateMouse(remotes)
+if CONFIG.Wallless and not anchor then anchor=r.CFrame end
+local door,out=layout(prompt)
+local y=r.Position.Y
+local backDist=CONFIG.BehindDoor
+local near=false
+if superAggro then
+guard=nil
+walkIn(door,out,true)
+near=true
+end
+for attempt=1,superAggro and 0 or CONFIG.LureTries do
+if not running then return false end
+if not healthy() then return true end
+guard=nil
+walkIn(door,out,attempt==1)
+local back
+if CONFIG.Wallless and anchor then
+back=anchor.Position
+else
+back=safeSpot(Vector3.new(door.X,y,door.Z)+out*backDist,-out)
+end
+if not back then note("no trap free spot to back out to") return false end
+r=root()
+if not r then return false end
+r.CFrame=CFrame.new(back)
+anchor=CFrame.new(back)
+guard={spot=back,door=door,out=out}
+local waited=os.clock()
+while running and os.clock()-waited<CONFIG.NearWait do
+if not healthy() then return true end
+if #statues()<needed or statuesNearDoor(door) then near=true break end
+task.wait(0.2)
+end
+if near then break end
+note("statues are not near the door yet, luring them again")
+end
+if not near and clear then
+note("no statue came to the door, killing them where they stand")
+elseif not near then
+note("no statue reached the door after "..CONFIG.LureTries.." aggros, despawning them to try again")
+return despawn(prompt)
+end
+if #statues()<needed then return true end
+local function pickTarget()
+local best,bestDist=nil,math.huge
+for _,m in statues() do
+local d=(m.HumanoidRootPart.Position-door).Magnitude
+if d<bestDist then best,bestDist=m,d end
+end
+return best
+end
+local function orbit(hrp)
+local rr=root()
+local mine=humanoid()
+if not rr or not mine then return end
+local cx,cz=hrp.Position.X,hrp.Position.Z
+local ang=math.atan2(rr.Position.Z-cz,rr.Position.X-cx)+CONFIG.OrbitLead
+mine:MoveTo(Vector3.new(cx+math.cos(ang)*CONFIG.OrbitRadius,rr.Position.Y,cz+math.sin(ang)*CONFIG.OrbitRadius))
+end
+local function aimAt(t)
+local hrp=t.Parent and t:FindFirstChild("HumanoidRootPart")
+if not hrp then return nil end
+local pos=hrp.Position
+aimShared.point=pos
+aimShared.part=hrp
+if superAggro then
+orbit(hrp)
+else
+local rr=root()
+if rr then rr.CFrame=CFrame.lookAt(rr.Position,Vector3.new(pos.X,rr.Position.Y,pos.Z)) end
+end
+return pos
+end
+local target=pickTarget()
+if not target then return true end
+local aim=target.HumanoidRootPart.Position
+aimShared.point=aim
+aimShared.part=target.HumanoidRootPart
+while toolBusy and running do task.wait(0.1) end
+toolBusy=true
+local equipped,equipErr=pcall(function()
+hum:EquipTool(soltrak)
+task.wait(0.5)
+charge:FireServer()
+local holdUntil=os.clock()+CONFIG.HoldBlast
+while running and os.clock()<holdUntil and #statues()>=needed and healthy() do
+local t=pickTarget()
+local p=t and aimAt(t)
+if p then aim=p blast:FireServer(p) end
+task.wait(0.125)
+end
+hum:EquipTool(greed)
+end)
+toolBusy=false
+if not equipped then error(equipErr) end
+for _=1,240 do
+if #statues()<needed then break end
+if not running then break end
+if not healthy() then break end
+local t=pickTarget()
+local p=t and aimAt(t)
+if not p then break end
+aim=p
+blast:FireServer(aim)
+task.wait(0.125)
+end
+if not clear and #statues()==0 then allKilled=true end
+if not healthy() then return true end
+if #statues()>=needed then
+while toolBusy and running do task.wait(0.1) end
+toolBusy=true
+local shot,shootErr=pcall(function()
+hum:EquipTool(soltrak)
+task.wait(0.5)
+local t=pickTarget()
+local p=t and aimAt(t)
+if p then aim=p end
+blast:FireServer(aim)
+shoot:FireServer(aim)
+task.wait(3.2)
+hum:EquipTool(greed)
+end)
+toolBusy=false
+if not shot then error(shootErr) end
+end
+return true
+end
+local function setDoors(room,hidden)
+if not room then return end
+for _,d in room:GetDescendants() do
+if d:IsA("BasePart") and (d.Name=="Door1" or d.Name=="Door2") and d.Parent and (d.Parent.Name=="Doors" or d.Parent.Name=="DoorsExtra") then
+if hidden then
+if not doorOriginals[d] then doorOriginals[d]={d.CanCollide,d.CanQuery,d.CanTouch,d.Transparency} end
+d.CanCollide=false
+d.CanQuery=false
+d.CanTouch=false
+d.Transparency=1
+else
+local o=doorOriginals[d]
+if o then
+d.CanCollide,d.CanQuery,d.CanTouch,d.Transparency=o[1],o[2],o[3],o[4]
+doorOriginals[d]=nil
+end
+end
+end
+end
+end
+local function fight(prompt)
+skipIn=false
+allKilled=false
+local room=CONFIG.Wallless and prompt:FindFirstAncestor("EventRoom") or nil
+if room then setDoors(room,true) end
+local mine=humanoid()
+local savedSpeed=mine and mine.WalkSpeed
+if mine and CONFIG.SuperAggro then mine.WalkSpeed=CONFIG.FastWalkSpeed end
+setNoclip(true)
+local ok,res=pcall(fightInner,prompt,CONFIG.ClearDungeon)
+if room then setDoors(room,false) end
+mine=humanoid()
+if mine and savedSpeed then mine.WalkSpeed=savedSpeed end
+toolBusy=false
+guard=nil
+aimShared.point=nil
+aimShared.part=nil
+setNoclip(false)
+if not ok then error(res) end
+if res and #statues()==1 and not CONFIG.ClearDungeon then skipIn=true end
+return res
+end
+local function fileExists(name)
+if isfile then
+local ok,res=pcall(isfile,name)
+if ok and res then return true end
+end
+if readfile then
+local ok,res=pcall(readfile,name)
+return ok and type(res)=="string" and #res>0
+end
+return false
+end
+local function ownSource()
+if not debug or not debug.getinfo then return nil end
+local ok,info=pcall(debug.getinfo,1,"S")
+local src=ok and type(info)=="table" and info.source
+if type(src)=="string" and #src>5000 and string.find(src,"statueRun",1,true) then return src end
+return nil
+end
+local function findReloadFile()
+local name=CONFIG.ReloadFile
+local dirs={"","kings-ruin-farm/","workspace/"}
+for _,dir in dirs do
+for _,n in {name,name..".txt"} do
+if fileExists(dir..n) then return dir..n end
+end
+end
+local seen={}
+local function scan(dir,depth)
+if not listfiles then return nil end
+local ok,list=pcall(listfiles,dir)
+if not ok or type(list)~="table" then return nil end
+for _,f in list do
+local base=string.match(f,"([^/\\]+)$") or f
+local low=string.lower(base)
+seen[#seen+1]=f
+if string.sub(low,1,7)=="statues" and (string.sub(low,-4)==".lua" or string.sub(low,-4)==".txt") and fileExists(f) then
+return f
+end
+end
+if depth>0 then
+for _,f in list do
+local isDir=false
+if isfolder then
+local ok2,res=pcall(isfolder,f)
+isDir=ok2 and res
+end
+if isDir then
+local found=scan(f,depth-1)
+if found then return found end
+end
+end
+end
+return nil
+end
+for _,dir in {"","."} do
+local found=scan(dir,2)
+if found then return found end
+if #seen>0 then break end
+end
+local src=writefile and ownSource()
+if src and pcall(writefile,name,src) and fileExists(name) then
+warn("statues: "..name.." was not in the workspace, so I saved a copy of this script there")
+return name
+end
+if #seen>0 then
+warn("statues: I could not find "..name.." in the executor workspace, the files I can see: "..table.concat(seen,", ",1,math.min(#seen,25)))
+else
+warn("statues: I could not find "..name.." in the executor workspace and could not list the folder")
+end
+return nil
+end
+local function applyPersist()
+if not CONFIG.Persist or persistQueued then return end
+local function refuse(text)
+CONFIG.Persist=false
+refreshGui()
+saveConfig()
+note(text)
+end
+local queueFn=queue_on_teleport or (syn and syn.queue_on_teleport) or (fluxus and fluxus.queue_on_teleport) or queueonteleport
+if not queueFn then
+refuse("persist needs queue_on_teleport, your executor does not have it, persist is off")
+return
+end
+local file=findReloadFile()
+if not file then
+refuse("persist could not find "..CONFIG.ReloadFile.." in the executor workspace, the console lists the files I can see")
+return
+end
+local ok,err=pcall(queueFn,'local p=game:GetService("Players") while not p.LocalPlayer do task.wait() end loadstring(readfile('..string.format("%q",file)..'))()')
+if not ok then
+refuse("queue_on_teleport failed: "..tostring(err))
+return
+end
+persistQueued=true
+note("persist is on, the script will start again after the next teleport, using "..file)
+end
+local function setPersist()
+if CONFIG.Persist then
+applyPersist()
+else
+persistQueued=false
+if clear_teleport_queue then
+pcall(clear_teleport_queue)
+note("persist is off")
+else
+note("persist is off, if your executor cannot clear its teleport queue the script may still start once after the next teleport")
+end
+end
+end
+local function refreshRun()
+local file=readfile and loadstring and findReloadFile()
+if not file then
+note("refresh could not find "..CONFIG.ReloadFile.." in the executor workspace, the console lists the files I can see")
+return
+end
+saveConfig()
+note("refreshing with the current settings")
+task.spawn(function()
+getgenv().statueRun.stop()
+task.wait(0.3)
+loadstring(readfile(file))()
+end)
+end
+local function mustStay()
+return os.clock()-rateLimitedAt<CONFIG.RateLimitWait and game:GetService("Lighting").ClockTime>=CONFIG.StayClock
+end
+game:GetService("TeleportService").TeleportInitFailed:Connect(function(_,result)
+if result==Enum.TeleportResult.Flooded then
+rateLimitedAt=os.clock()
+if mustStay() then
+note("teleports are rate limited and the game clock is "..string.format("%.1f",game:GetService("Lighting").ClockTime)..", staying here for "..CONFIG.RateLimitWait.." seconds")
+else
+note("teleports are rate limited, retrying as usual")
+end
+end
+end)
+local function serverHop(placeId)
+if mustStay() then
+note("teleports are rate limited and it is late in the game clock, staying here")
+return false
+end
+local ok,body=pcall(function()
+return game:HttpGet("https://games.roblox.com/v1/games/"..placeId.."/servers/Public?sortOrder=Asc&limit=100")
+end)
+if not ok then note("server list failed: "..tostring(body)) return false end
+local decoded,data=pcall(function()
+return game:GetService("HttpService"):JSONDecode(body)
+end)
+if not decoded or type(data)~="table" or type(data.data)~="table" then note("server list was not readable") return false end
+local options={}
+for _,server in data.data do
+if server.id~=game.JobId and server.playing and server.maxPlayers and server.playing<server.maxPlayers then
+options[#options+1]=server.id
+end
+end
+if #options==0 then note("no other server found") return false end
+local sent,err=pcall(function()
+game:GetService("TeleportService"):TeleportToPlaceInstance(placeId,options[math.random(#options)],lp)
+end)
+if not sent then note("server hop failed: "..tostring(err)) return false end
+return true
+end
+local function returnToOpenWorld()
+leaving=true
+while leaving do
+if mustStay() then
+note("teleports are rate limited and it is late in the game clock, staying here")
+task.wait(CONFIG.RateLimitWait)
+else
+local ok,err=pcall(function()
+game:GetService("TeleportService"):Teleport(CONFIG.OpenWorldPlace)
+end)
+if not ok then note("teleport to the open world failed: "..tostring(err)) end
+task.wait(CONFIG.TeleportRetry)
+end
+end
+end
+local function seasonOpen()
+local effects=workspace:FindFirstChild("Effects")
+local season=effects and effects:FindFirstChild("Season")
+if not season then
+if not seasonNoted then
+seasonNoted=true
+note("Workspace.Effects.Season not found, skipping the season check")
+end
+return true,"unknown"
+end
+return CONFIG.OpenSeasons[season.Value]==true,season.Value
+end
+local function queuePoint()
+local q=CONFIG.Queue
+if q.Zone then
+local part=resolvePath(q.Zone)
+if part and part:IsA("BasePart") then
+return part.Position+Vector3.new(0,part.CanCollide and part.Size.Y/2+3 or 0,0)
+end
+end
+if q.Position then return Vector3.new(q.Position[1],q.Position[2],q.Position[3]) end
+return nil
+end
+local function stayOnPad(point)
+local r=root()
+if not r or not point then return false end
+if (flat(r.Position)-flat(point)).Magnitude>12 or math.abs(r.Position.Y-point.Y)>15 then
+r.CFrame=CFrame.new(point)
+end
+return true
+end
+local function openWorldMode()
+local q=CONFIG.Queue
+local waited=os.clock()
+while running and not root() and os.clock()-waited<30 do task.wait(0.25) end
+if q.Zone or q.Position then
+note("open world, going to the ruins queue")
+stayOnPad(queuePoint())
+end
+local effects=workspace:WaitForChild("Effects",10)
+if effects then effects:WaitForChild("Season",10) end
+local stood=nil
+while running do
+local open,seasonName=seasonOpen()
+if not open then
+note("it is "..tostring(seasonName)..", the ruins queue is closed, hopping to another server")
+serverHop(CONFIG.OpenWorldPlace)
+stood=nil
+task.wait(15)
+else
+if not q.Zone and not q.Position then
+note("the season is open but the ruins queue zone is not set up in CONFIG.Queue, send its location")
+return
+end
+if stayOnPad(queuePoint()) then
+stood=stood or os.clock()
+if os.clock()-stood>=CONFIG.QueueWait then
+note("the ruins did not open within "..CONFIG.QueueWait.." seconds, hopping to another server")
+serverHop(CONFIG.OpenWorldPlace)
+stood=nil
+task.wait(15)
+end
+end
+task.wait(0.5)
+end
+end
+end
+local function pressButton(button)
+if not button then return false end
+local fired=false
+for _,name in {"MouseButton1Down","MouseButton1Click","Activated"} do
+if getconnections then
+for _,c in getconnections(button[name]) do
+c:Fire()
+fired=true
+end
+elseif firesignal then
+firesignal(button[name])
+fired=true
+end
+end
+return fired
+end
+local function buildGui()
+local parent=nil
+pcall(function()
+parent=(gethui and gethui()) or game:GetService("CoreGui")
+end)
+local sg=Instance.new("ScreenGui")
+sg.Name="StatuesGui"
+sg.ResetOnSpawn=false
+sg.DisplayOrder=50
+local placed=pcall(function()
+if parent then
+local old=parent:FindFirstChild("StatuesGui")
+if old then old:Destroy() end
+sg.Parent=parent
+end
+end)
+if not placed or not sg.Parent then sg.Parent=lp:WaitForChild("PlayerGui") end
+guiRoot=sg
+local frame=Instance.new("Frame")
+frame.Name="Main"
+frame.Size=UDim2.fromOffset(240,370)
+frame.Position=UDim2.new(0,20,0.5,-185)
+frame.BackgroundColor3=Color3.fromRGB(22,22,30)
+frame.BackgroundTransparency=CONFIG.GuiTransparency
+frame.BorderSizePixel=0
+frame.Parent=sg
+local corner=Instance.new("UICorner")
+corner.CornerRadius=UDim.new(0,10)
+corner.Parent=frame
+local title=Instance.new("TextLabel")
+title.Size=UDim2.new(1,0,0,30)
+title.BackgroundTransparency=1
+title.Font=Enum.Font.GothamBold
+title.TextSize=15
+title.TextColor3=Color3.fromRGB(240,240,250)
+title.Text="Statues"
+title.Parent=frame
+local rows={
+{key="StatueFarm",text="Statue farm",other="ClearDungeon"},
+{key="ClearDungeon",text="Clear dungeon",other="StatueFarm"},
+{key="CollectChests",text="Chests and mimics"},
+{key="SuperAggro",text="Super aggro"},
+{key="Wallless",text="Wall less"},
+{key="Persist",text="Persist"},
+}
+local buttons={}
+refreshGui=function()
+for _,row in rows do
+local b=buttons[row.key]
+if b then
+local on=CONFIG[row.key]==true
+b.Text=row.text..": "..(on and "ON" or "OFF")
+b.BackgroundColor3=on and Color3.fromRGB(60,150,90) or Color3.fromRGB(70,70,84)
+end
+end
+end
+for i,row in rows do
+local b=Instance.new("TextButton")
+b.Size=UDim2.new(1,-20,0,32)
+b.Position=UDim2.new(0,10,0,34+(i-1)*38)
+b.BackgroundTransparency=0.15
+b.BorderSizePixel=0
+b.Font=Enum.Font.GothamMedium
+b.TextSize=14
+b.TextColor3=Color3.fromRGB(245,245,250)
+b.AutoButtonColor=true
+b.Parent=frame
+local bc=Instance.new("UICorner")
+bc.CornerRadius=UDim.new(0,8)
+bc.Parent=b
+buttons[row.key]=b
+b.MouseButton1Click:Connect(function()
+CONFIG[row.key]=not CONFIG[row.key]
+if CONFIG[row.key] and row.other then CONFIG[row.other]=false end
+refreshGui()
+saveConfig()
+if row.key=="Persist" then setPersist() end
+end)
+end
+local rb=Instance.new("TextButton")
+rb.Size=UDim2.new(1,-20,0,32)
+rb.Position=UDim2.new(0,10,0,34+#rows*38)
+rb.BackgroundColor3=Color3.fromRGB(60,110,170)
+rb.BackgroundTransparency=0.15
+rb.BorderSizePixel=0
+rb.Font=Enum.Font.GothamMedium
+rb.TextSize=14
+rb.TextColor3=Color3.fromRGB(245,245,250)
+rb.AutoButtonColor=true
+rb.Text="Refresh"
+rb.Parent=frame
+local rc=Instance.new("UICorner")
+rc.CornerRadius=UDim.new(0,8)
+rc.Parent=rb
+rb.MouseButton1Click:Connect(refreshRun)
+local status=Instance.new("TextLabel")
+status.Size=UDim2.new(1,-20,0,56)
+status.Position=UDim2.new(0,10,0,34+#rows*38+38)
+status.BackgroundTransparency=1
+status.Font=Enum.Font.Gotham
+status.TextSize=12
+status.TextWrapped=true
+status.TextXAlignment=Enum.TextXAlignment.Left
+status.TextYAlignment=Enum.TextYAlignment.Top
+status.TextColor3=Color3.fromRGB(190,190,205)
+status.Text="ready"
+status.Parent=frame
+statusLabel=status
+refreshGui()
+local dragging=false
+local dragStart,startPos
+title.Active=true
+title.InputBegan:Connect(function(input)
+if input.UserInputType==Enum.UserInputType.MouseButton1 or input.UserInputType==Enum.UserInputType.Touch then
+dragging=true
+dragStart=input.Position
+startPos=frame.Position
+end
+end)
+title.InputEnded:Connect(function(input)
+if input.UserInputType==Enum.UserInputType.MouseButton1 or input.UserInputType==Enum.UserInputType.Touch then dragging=false end
+end)
+guiConn=game:GetService("UserInputService").InputChanged:Connect(function(input)
+if dragging and (input.UserInputType==Enum.UserInputType.MouseMovement or input.UserInputType==Enum.UserInputType.Touch) then
+local d=input.Position-dragStart
+frame.Position=UDim2.new(startPos.X.Scale,startPos.X.Offset+d.X,startPos.Y.Scale,startPos.Y.Offset+d.Y)
+end
+end)
+end
+local function reportWorkspace()
+local where="the executor workspace"
+if listfiles then
+for _,dir in {"",".","workspace"} do
+local ok,list=pcall(listfiles,dir)
+if ok and type(list)=="table" then
+for _,f in list do
+local base=string.match(f,"([^/\\]+)$") or f
+if base==CONFIG_FILE then where=f break end
+end
+end
+if where~="the executor workspace" then break end
+end
+end
+local ex=identifyexecutor and select(1,pcall(identifyexecutor)) and tostring(select(2,pcall(identifyexecutor))) or "unknown executor"
+warn("statues: ("..ex..") the config is read and written at: "..where.." , put statues.lua in the same folder")
+end
+local function syncFromUrl()
+local url=CONFIG.UpdateUrl
+if type(url)~="string" or url=="" then return end
+if not writefile then note("update url is set but your executor has no writefile") return end
+local ok,body=pcall(function() return game:HttpGet(url) end)
+if not ok or type(body)~="string" or #body<5000 or not string.find(body,"statueRun",1,true) then
+note("update url did not return the script, keeping the saved copy")
+return
+end
+local cur=nil
+if isfile and readfile and isfile(CONFIG.ReloadFile) then cur=readfile(CONFIG.ReloadFile) end
+if cur~=body then
+if pcall(writefile,CONFIG.ReloadFile,body) then
+note("saved the newest script as "..CONFIG.ReloadFile)
+else
+note("could not write "..CONFIG.ReloadFile)
+end
+end
+end
+pcall(syncFromUrl)
+pcall(reportWorkspace)
+buildGui()
+applyPersist()
+if game.PlaceId==CONFIG.OpenWorldPlace then
+openWorldMode()
+return
+end
+if not getgenv().statueMouseHooked then
+if hookmetamethod and getcallingscript and checkcaller and newcclosure then
+getgenv().statueMouseHooked=true
+local mouse=lp:GetMouse()
+local old
+old=hookmetamethod(game,"__index",newcclosure(function(self,key)
+if aimShared.point and self==mouse and not checkcaller() then
+local cs=getcallingscript()
+local tool=cs and cs.Parent
+if cs and cs.Name=="Client" and tool and tool.Name=="Soltrak" then
+if key=="Hit" or key=="hit" then return CFrame.new(aimShared.point) end
+if key=="Target" then return aimShared.part end
+if key=="UnitRay" then
+local origin=workspace.CurrentCamera.CFrame.Position
+return Ray.new(origin,(aimShared.point-origin).Unit)
+end
+if key=="X" or key=="Y" then
+local v=workspace.CurrentCamera:WorldToScreenPoint(aimShared.point)
+return math.floor(key=="X" and v.X or v.Y)
+end
+end
+end
+return old(self,key)
+end))
+else
+note("hookmetamethod, getcallingscript, checkcaller or newcclosure is missing, the game's own Soltrak bullets will not be redirected to the statues")
+end
+end
+task.spawn(function()
+while alive do
+local gui=lp:FindFirstChild("PlayerGui")
+local panel=gui and gui:FindFirstChild("SetDifficulty")
+local frame=panel and panel:FindFirstChild("DifficultyFrame")
+local votes=workspace:FindFirstChild("DifficultyVotes")
+local done=votes and votes:FindFirstChild("VoteComplete")
+if frame and panel.Enabled and frame.Visible and not (done and done.Value) then
+if pressButton(frame:FindFirstChild(CONFIG.Difficulty)) then
+task.wait(0.3)
+pressButton(frame:FindFirstChild("Vote"))
+end
+task.wait(2)
+end
+task.wait(0.5)
+end
+end)
+task.spawn(function()
+local dead=0
+while running do
+local hum=humanoid()
+local cur=health()
+if (hum and hum.Health<=0) or (cur~=nil and cur<=0) then dead+=1 else dead=0 end
+if dead>=3 then
+note("you died, going back to the open world to queue the ruins again")
+running=false
+alive=false
+cleanup()
+returnToOpenWorld()
+return
+end
+task.wait(0.2)
+end
+end)
+task.spawn(function()
+while running do
+local hum=humanoid()
+if hum and hum.Health>0 then
+local cur,max=health()
+if cur and cur<max*CONFIG.HealBelow then heal() end
+if os.clock()-lastGreed>=CONFIG.GreedCheck then
+lastGreed=os.clock()
+keepGreed()
+end
+useSpec()
+end
+task.wait(0.2)
+end
+end)
+task.spawn(function()
+while running do
+local g=guard
+local r=root()
+if g and r then
+local along=(r.Position-g.door):Dot(g.out)
+local drift=(flat(r.Position)-flat(g.spot)).Magnitude
+if along<0 or drift>CONFIG.GuardDrift then
+r.CFrame=CFrame.new(g.spot)
+r.AssemblyLinearVelocity=Vector3.zero
+if os.clock()-lastPull>2 then
+lastPull=os.clock()
+note("pulled "..math.floor(drift).." studs off the spot, teleporting back outside the room")
+end
+end
+end
+task.wait(0.1)
+end
+end)
+task.spawn(function()
+while alive do
+local remote=potionRemote("iFrame")
+if remote then remote:FireServer() end
+task.wait(0.5)
+end
+end)
+task.spawn(function()
+local noted=false
+while alive do
+local c=lp.Character
+local flag=c and c:FindFirstChild("ManaRelease")
+if flag and flag:IsA("BoolValue") and not flag.Value then
+flag.Value=true
+if not noted then
+noted=true
+note("Mana Release set on, this is your client's copy of the value")
+end
+end
+task.wait(0.5)
+end
+end)
+task.spawn(function()
+local lastExtract=nil
+while alive do
+local data=lp:FindFirstChild("Data")
+local mana=data and data:FindFirstChild("Mana")
+if mana and mana.Value<CONFIG.ManaBelow then
+local now=os.clock()
+if not lastExtract or now-lastExtract>=CONFIG.ManaRetry then
+local remote=potionRemote("AethericExtract")
+if remote then
+lastExtract=now
+remote:FireServer()
+end
+end
+end
+task.wait(0.2)
+end
+end)
+local function hideWall(d)
+if d:IsA("BasePart") and (d.Name=="Wall" or d.Name=="WallBlock") and not d:FindFirstAncestor("TrapStorage") then
+if not wallOriginals[d] then wallOriginals[d]={d.CanCollide,d.CanQuery,d.CanTouch,d.Transparency} end
+d.CanCollide=false
+d.CanQuery=false
+d.CanTouch=false
+d.Transparency=1
+end
+end
+restoreWalls=function()
+if wallConn then wallConn:Disconnect() wallConn=nil end
+wallMap=nil
+for d,o in wallOriginals do
+if d.Parent then d.CanCollide,d.CanQuery,d.CanTouch,d.Transparency=o[1],o[2],o[3],o[4] end
+end
+table.clear(wallOriginals)
+end
+task.spawn(function()
+while alive do
+if CONFIG.Wallless then
+local map=workspace:FindFirstChild("GeneratedMap")
+if map and wallMap~=map then
+if wallConn then wallConn:Disconnect() wallConn=nil end
+wallMap=map
+for _,d in map:GetDescendants() do hideWall(d) end
+wallConn=map.DescendantAdded:Connect(hideWall)
+end
+elseif wallConn or next(wallOriginals) then
+restoreWalls()
+end
+task.wait(1)
+end
+end)
+local clearedRooms=setmetatable({},{__mode="k"})
+local chestTries=setmetatable({},{__mode="k"})
+local mimicTries=setmetatable({},{__mode="k"})
+local lastHeight=0
+local function nextClearTarget()
+local map=workspace:FindFirstChild("GeneratedMap")
+if not map then return nil end
+local r=root()
+local best,bestKey=nil,nil
+for _,floor in map:GetChildren() do
+local n=tonumber(string.match(floor.Name,"^Floor(%d+)$"))
+if n then
+for _,room in floor:GetChildren() do
+if room.Name=="EventRoom" and not clearedRooms[room] then
+local complete=room:FindFirstChild("Complete")
+if not (complete and complete.Value) then
+for _,p in room:GetDescendants() do
+if p:IsA("ProximityPrompt") and p.ObjectText=="Open Door" and p.Enabled and p.Parent:IsA("BasePart") then
+local d=r and (p.Parent.Position-r.Position).Magnitude or 0
+local key=n*10000000+d
+if not bestKey or key<bestKey then best,bestKey=p,key end
+end
+end
+end
+end
+end
+end
+end
+return best
+end
+local function bossStep()
+local map=workspace:FindFirstChild("GeneratedMap")
+local r=root()
+if not map or not r then return end
+for _,floor in map:GetChildren() do
+local exit=floor:FindFirstChild("ExitRoom")
+local gate=exit and exit:FindFirstChild("Gate")
+local door=gate and gate:FindFirstChild("DoorMain")
+local prompt=door and door:FindFirstChildOfClass("ProximityPrompt")
+if prompt and prompt.Enabled and fireproximityprompt then
+note("opening the exit gate of "..floor.Name)
+r=root()
+if not r then return end
+r.CFrame=CFrame.new(door.Position+Vector3.new(0,3,0))
+task.wait(0.5)
+fireproximityprompt(prompt)
+task.wait(1)
+end
+end
+local floor3=map:FindFirstChild("Floor3")
+local arena=floor3 and floor3:FindFirstChild("KingsRuinsArena")
+local base=arena and arena:FindFirstChild("Base")
+CONFIG.ClearDungeon=false
+refreshGui()
+if not base then
+note("the boss arena is not loaded, cannot go to the boss room")
+return
+end
+r=root()
+if r then r.CFrame=CFrame.new(base.Position+Vector3.new(0,base.Size.Y/2+5,0)) end
+note("every statue room is done, you are in the boss room, clear dungeon is finished")
+end
+local function castHeight(tool)
+local holder=tool:FindFirstChild("ServerScript")
+local charge=holder and holder:FindFirstChild("Charge")
+if not charge then return false end
+charge:FireServer()
+lastHeight=os.clock()
+return true
+end
+local function holdGreed()
+local c=lp.Character
+local hum=humanoid()
+if not c or not hum or c:FindFirstChild("Greed") then return end
+local greed=lp.Backpack:FindFirstChild("Greed")
+if greed then
+hum:EquipTool(greed)
+task.wait(0.2)
+end
+end
+local function groundPoint(point)
+local r=root()
+local hum=humanoid()
+local params=RaycastParams.new()
+params.FilterType=Enum.RaycastFilterType.Exclude
+local ignore={}
+if lp.Character then ignore[#ignore+1]=lp.Character end
+local mobs=workspace:FindFirstChild("Mobs")
+if mobs then ignore[#ignore+1]=mobs end
+params.FilterDescendantsInstances=ignore
+local hit=workspace:Raycast(point+Vector3.new(0,3,0),Vector3.new(0,-120,0),params)
+if not hit then return nil end
+local lift=(hum and hum.HipHeight or 2)+(r and r.Size.Y/2 or 1)
+return Vector3.new(point.X,hit.Position.Y+lift,point.Z)
+end
+local function behindOf(hrp)
+local look=Vector3.new(hrp.CFrame.LookVector.X,0,hrp.CFrame.LookVector.Z)
+if look.Magnitude<0.1 then return nil end
+return -look.Unit
+end
+local function dashTo(point,timeout)
+local mine=humanoid()
+if not mine then return end
+local saved=mine.WalkSpeed
+mine.WalkSpeed=CONFIG.FastWalkSpeed
+pcall(function()
+local began=os.clock()
+while running and os.clock()-began<timeout do
+local r=root()
+if not r then break end
+if (flat(r.Position)-flat(point)).Magnitude<=3 then break end
+mine:MoveTo(point)
+task.wait(0.05)
+end
+end)
+mine.WalkSpeed=saved
+end
+local function killMimic(mimic)
+mimicTries[mimic]=(mimicTries[mimic] or 0)+1
+local tool=lp.Backpack:FindFirstChild("HeightofMagic") or (lp.Character and lp.Character:FindFirstChild("HeightofMagic"))
+if not tool then
+note("Height of Magic is not in your Backpack, put it in a Sorcery tool slot, skipping the mimics")
+mimicTries[mimic]=999
+return
+end
+while toolBusy and running do task.wait(0.1) end
+toolBusy=true
+local ok,err=pcall(function()
+holdGreed()
+local ic=mimic:FindFirstChild("IdleCollision")
+local prompt=ic and ic:FindFirstChildOfClass("ProximityPrompt")
+local safe=mimic:FindFirstChild("Safe")
+local mrp=mimic:FindFirstChild("HumanoidRootPart")
+local function opened()
+return not prompt or not prompt.Parent or not prompt.Enabled or (safe and safe.Value==false) or (mrp and not mrp.Anchored)
+end
+local openedAt=mrp and mrp.Position
+if prompt and not opened() then
+note("opening a mimic")
+local r=root()
+if not r then return end
+local spot=groundPoint(prompt.Parent.Position)
+if not spot then
+note("no ground found under a mimic, skipping it")
+mimicTries[mimic]=999
+return
+end
+r.CFrame=CFrame.new(spot)
+r.AssemblyLinearVelocity=Vector3.zero
+task.wait(0.4)
+openedAt=mrp and mrp.Position
+if fireproximityprompt then fireproximityprompt(prompt) end
+local began=os.clock()
+while os.clock()-began<2 and not opened() do task.wait(0.2) end
+if not opened() then
+pcall(function()
+prompt:InputHoldBegin()
+task.wait(prompt.HoldDuration+0.1)
+prompt:InputHoldEnd()
+end)
+task.wait(0.5)
+end
+end
+local hrp=mimic:FindFirstChild("HumanoidRootPart")
+local r=root()
+if hrp and r then
+local dir=behindOf(hrp)
+if not dir then
+local away=flat(r.Position-hrp.Position)
+dir=away.Magnitude>0.1 and away.Unit or Vector3.new(0,0,1)
+end
+local far=groundPoint(hrp.Position+dir*CONFIG.MimicDash)
+if far then
+note("the mimic is open, dashing away from it")
+dashTo(far,2)
+else
+note("no ground found behind the mimic, not dashing")
+end
+end
+local soltrak=findTool("Soltrak")
+local sRemotes=soltrak and soltrak:FindFirstChild("ServerScript")
+local sCharge=sRemotes and sRemotes:FindFirstChild("Charge")
+local sBlast=sRemotes and sRemotes:FindFirstChild("Blast")
+local soltrakUntil=0
+local h0=mimic:FindFirstChild("HumanoidRootPart")
+local mine0=humanoid()
+if sCharge and sBlast and h0 and mine0 then
+wrapUpdateMouse(sRemotes)
+aimShared.point=h0.Position
+aimShared.part=h0
+mine0:EquipTool(soltrak)
+task.wait(0.5)
+sCharge:FireServer()
+soltrakUntil=os.clock()+CONFIG.HoldBlast
+else
+sBlast=nil
+note("Soltrak was not found, the mimic fight uses Height of Magic only")
+end
+note("blasting the mimic with Soltrak, Height of Magic once it has moved")
+local startedAt=os.clock()
+local heightUntil=0
+local heightReady=false
+local began=os.clock()
+while running and os.clock()-began<CONFIG.MimicTimeout do
+local mh=mimic:FindFirstChildOfClass("Humanoid")
+local h=mimic:FindFirstChild("HumanoidRootPart")
+if not mimic.Parent or not h or (mh and mh.Health<=0) then
+note("the mimic is dead")
+return
+end
+if not healthy() then return end
+local me=root()
+local mine=humanoid()
+if not me or not mine then return end
+if sBlast then
+aimShared.point=h.Position
+aimShared.part=h
+sBlast:FireServer(h.Position)
+end
+local now=os.clock()
+if not heightReady then
+if openedAt and (h.Position-openedAt).Magnitude>3 then
+heightReady=true
+elseif now-startedAt>=CONFIG.MimicIframeWait then
+heightReady=true
+note("the mimic did not move within "..CONFIG.MimicIframeWait.." seconds, casting Height anyway")
+end
+end
+if heightReady and now>=soltrakUntil and now-lastHeight>=CONFIG.HeightRetry then
+if tool.Parent~=lp.Character then
+mine:EquipTool(tool)
+task.wait(0.2)
+end
+me.CFrame=CFrame.lookAt(me.Position,Vector3.new(h.Position.X,me.Position.Y,h.Position.Z))
+castHeight(tool)
+heightUntil=os.clock()+CONFIG.HeightHold
+elseif now>=heightUntil and now>=soltrakUntil then
+holdGreed()
+end
+task.wait(0.125)
+end
+note("the mimic did not die within "..CONFIG.MimicTimeout.." seconds")
+end)
+aimShared.point=nil
+aimShared.part=nil
+pcall(holdGreed)
+toolBusy=false
+if not ok then note("mimic failed: "..tostring(err)) end
+end
+local function takeChestInner(chest)
+chestTries[chest.model]=(chestTries[chest.model] or 0)+1
+local r=root()
+if not r then return end
+local spot=chest.part.Position+Vector3.new(0,3,0)
+if inTrap(spot) then
+note("a trap is on top of a chest, skipping it")
+chestTries[chest.model]=999
+return
+end
+note("collecting a chest")
+r.CFrame=CFrame.new(spot)
+task.wait(0.4)
+if fireproximityprompt then fireproximityprompt(chest.prompt) end
+local began=os.clock()
+local claimed=chest.model:FindFirstChild("Claimed")
+local function taken()
+return not chest.model.Parent or not chest.prompt.Enabled or (claimed and claimed.Value)
+end
+while os.clock()-began<2 and not taken() do task.wait(0.2) end
+if not taken() then
+pcall(function()
+chest.prompt:InputHoldBegin()
+task.wait(chest.prompt.HoldDuration+0.1)
+chest.prompt:InputHoldEnd()
+end)
+task.wait(0.5)
+end
+end
+local function takeChest(chest)
+while toolBusy and running do task.wait(0.1) end
+toolBusy=true
+local ok,err=pcall(function()
+holdGreed()
+takeChestInner(chest)
+end)
+toolBusy=false
+if not ok then note("chest failed: "..tostring(err)) end
+end
+local function collectStep()
+if not healthy() then return false end
+local r=root()
+if not r then return false end
+local options={}
+local mobs=workspace:FindFirstChild("Mobs")
+if mobs then
+for _,m in mobs:GetChildren() do
+if m.Name=="DungeonMimicChest" and (mimicTries[m] or 0)<CONFIG.MimicTries then
+local hum=m:FindFirstChildOfClass("Humanoid")
+local hrp=m:FindFirstChild("HumanoidRootPart")
+if hrp and (not hum or hum.Health>0) then options[#options+1]={mimic=m,pos=hrp.Position} end
+end
+end
+end
+local folder=workspace:FindFirstChild("Chests")
+if folder then
+for _,m in folder:GetChildren() do
+local center=m:FindFirstChild("Center")
+local prompt=center and center:FindFirstChildOfClass("ProximityPrompt")
+local claimed=m:FindFirstChild("Claimed")
+if prompt and prompt.Enabled and not (claimed and claimed.Value) and (chestTries[m] or 0)<CONFIG.ChestTries then
+options[#options+1]={model=m,part=center,prompt=prompt,pos=center.Position}
+end
+end
+end
+local best,bestDist=nil,math.huge
+for _,o in options do
+local d=(o.pos-r.Position).Magnitude
+if d<bestDist then best,bestDist=o,d end
+end
+if not best then return false end
+if best.mimic then killMimic(best.mimic) else takeChest(best) end
+return true
+end
+task.spawn(function()
+if CONFIG.LeaveIfOthers then
+if not game:IsLoaded() then game.Loaded:Wait() end
+task.wait(CONFIG.PlayerCheckDelay)
+if running and #players:GetPlayers()>1 then
+note("another player is in this server, going back to the open world")
+running=false
+alive=false
+cleanup()
+returnToOpenWorld()
+return
+end
+end
+local misses=0
+while running do
+local ok,err=pcall(function()
+local list=statues()
+watchTraps()
+if #list~=1 then skipIn=false end
+if #list==0 and CONFIG.CollectChests and collectStep() then return end
+if not CONFIG.StatueFarm and not CONFIG.ClearDungeon then
+setStatus("idle, both modes are off")
+task.wait(0.5)
+return
+end
+local prompt=nearestDoor(300,false)
+if #list==0 then
+local usable=nearestDoor(300,true) or nearestDoor(math.huge,true)
+if usable then
+if prompt and usable~=prompt then note("that door is used up, moving to another room's door") end
+prompt=usable
+end
+end
+if not prompt and lastDoorPos and lastDoorOut and not CONFIG.ClearDungeon then
+local r=root()
+if r then
+note("door not loaded, going back to where it was")
+r.CFrame=CFrame.new(lastDoorPos+lastDoorOut*CONFIG.BehindDoor+Vector3.new(0,3,0))
+task.wait(3)
+prompt=nearestDoor(300,false)
+end
+end
+if prompt then
+lastDoorPos=prompt.Parent.Position
+local _,o=layout(prompt)
+lastDoorOut=o
+end
+local hum=humanoid()
+local cur=health()
+if cur==nil and not healthNoted then
+healthNoted=true
+note("Character.Health not found, the health guard is off")
+end
+if hum and hum.Health>0 and not healthy() then
+skipIn=false
+note("health is under "..CONFIG.AbortBelow..", going up "..CONFIG.LiftHeight.." studs to recover")
+if not liftAndRecover() then running=false end
+return
+end
+local need=CONFIG.ClearDungeon and 1 or 2
+local state=#list>=need and (CONFIG.ClearDungeon and "statues, killing them one at a time" or "two statues, fighting") or #list==1 and "one statue, despawning it" or "no statues, opening the door"
+if state~=lastState then
+lastState=state
+note(state)
+end
+if #list>=need then
+if not prompt then note("no event room door known, stand near one first") running=false return end
+if not fight(prompt) then running=false end
+if allKilled and not CONFIG.ClearDungeon then
+allKilled=false
+note("every statue is dead, going back to the open world to queue again")
+running=false
+alive=false
+task.spawn(returnToOpenWorld)
+return
+end
+if CONFIG.ClearDungeon and #statues()==0 then
+local room=prompt:FindFirstAncestor("EventRoom")
+if room then
+clearedRooms[room]=true
+note("room cleared, moving on")
+end
+end
+return
+end
+if #list==1 then
+if not prompt then note("no event room door within 300 studs") running=false return end
+local skip=skipIn
+skipIn=false
+if skip then note("one statue left after the kill, teleporting back without going in") end
+if not despawn(prompt,false,skip) then running=false end
+return
+end
+if CONFIG.ClearDungeon then
+local target=nextClearTarget()
+if not target then
+bossStep()
+return
+end
+prompt=target
+end
+if not prompt or not prompt.Enabled then
+misses+=1
+if misses>=5 then note("no enabled Open Door prompt loaded anywhere after 5 tries, stopped") running=false end
+task.wait(2)
+return
+end
+misses=0
+if not openDoor(prompt) then note("door fired but no statue appeared") task.wait(2) end
+end)
+if not ok then note(""..tostring(err)) task.wait(2) end
+task.wait(1)
+end
+cleanup()
+local r=root()
+if r then r.Anchored=false end
+end)
