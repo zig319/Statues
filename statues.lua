@@ -53,6 +53,11 @@ OrbitLead=0.9,
 BossPhaseWait=30,
 BossDoorWait=10,
 BossDoorTries=5,
+Arrow={Flip=false},
+ArrowFollowTimeout=180,
+ArrowSight=300,
+ArrowStep=60,
+ArrowMisses=5,
 LeaveIfOthers=true,
 PlayerCheckDelay=3,
 RateLimitWait=60,
@@ -195,6 +200,10 @@ local toolBusy=false
 local bossActive=false
 local bossReached=false
 local bossDoorHandled=false
+local arrowSet={}
+local arrowAdd=nil
+local arrowRemove=nil
+local arrowNoted=false
 local collapseConn=nil
 local collapse=nil
 local idleConn=nil
@@ -243,6 +252,9 @@ end
 local function cleanup()
 if addConn then addConn:Disconnect() addConn=nil end
 if removeConn then removeConn:Disconnect() removeConn=nil end
+if arrowAdd then arrowAdd:Disconnect() arrowAdd=nil end
+if arrowRemove then arrowRemove:Disconnect() arrowRemove=nil end
+table.clear(arrowSet)
 setNoclip(false)
 end
 local aimShared=getgenv().statueAimShared
@@ -1631,6 +1643,7 @@ end
 end
 return best
 end
+local gateTried=setmetatable({},{__mode="k"})
 local function bossStep()
 local map=workspace:FindFirstChild("GeneratedMap")
 local r=root()
@@ -1641,7 +1654,8 @@ local exit=floor:FindFirstChild("ExitRoom")
 local gate=exit and exit:FindFirstChild("Gate")
 local door=gate and gate:FindFirstChild("DoorMain")
 local prompt=door and door:FindFirstChildOfClass("ProximityPrompt")
-if prompt and prompt.Enabled and fireproximityprompt then
+if prompt and prompt.Enabled and (gateTried[prompt] or 0)<3 and fireproximityprompt then
+gateTried[prompt]=(gateTried[prompt] or 0)+1
 note("opening the exit gate of "..floor.Name)
 r=root()
 if not r then return false end
@@ -2003,6 +2017,130 @@ local p=c+dir*radius*CONFIG.CollapseSide
 local g=groundPoint(Vector3.new(p.X,center.Y+8,p.Z))
 return g or Vector3.new(p.X,center.Y+5,p.Z)
 end
+local function arrowMatch(d)
+local a=CONFIG.Arrow
+if not a.Name and not a.Class then return false end
+if a.Name and d.Name~=a.Name then return false end
+if a.Class and not d:IsA(a.Class) then return false end
+if d:FindFirstAncestor("TrapStorage") then return false end
+return d:IsA("BasePart") or d:IsA("Model")
+end
+local function watchArrows()
+local map=workspace:FindFirstChild("GeneratedMap")
+if arrowAdd or not map then return end
+for _,d in map:GetDescendants() do
+if arrowMatch(d) then arrowSet[d]=true end
+end
+arrowAdd=map.DescendantAdded:Connect(function(d)
+if arrowMatch(d) then arrowSet[d]=true end
+end)
+arrowRemove=map.DescendantRemoving:Connect(function(d)
+arrowSet[d]=nil
+end)
+end
+local function arrowPose(d)
+local cf=nil
+if d:IsA("BasePart") then cf=d.CFrame elseif d:IsA("Model") then cf=d:GetPivot() end
+if not cf then return nil end
+local dir=cf.LookVector
+if CONFIG.Arrow.Flip then dir=-dir end
+return cf.Position,Vector3.new(dir.X,0,dir.Z)
+end
+local function scanArrowCandidates()
+local count=0
+local mine=lp.Character
+local function check(parent)
+if not parent then return end
+for _,d in parent:GetDescendants() do
+if count>=40 then return end
+if not (mine and d:IsDescendantOf(mine)) and not d:IsDescendantOf(lp.Backpack) and not d:FindFirstAncestor("TrapStorage") then
+local low=string.lower(d.Name)
+if string.find(low,"arrow",1,true) or string.find(low,"direction",1,true) or string.find(low,"guide",1,true) or string.find(low,"pointer",1,true) then
+count+=1
+warn("statues: arrow candidate ["..d.ClassName.."] "..d:GetFullName())
+end
+end
+end
+end
+check(workspace)
+check(lp:FindFirstChild("PlayerGui"))
+if count==0 then warn("statues: no arrow candidate found in workspace or PlayerGui, send me what the arrows are called or look like") end
+end
+local function routeGoal()
+local map=workspace:FindFirstChild("GeneratedMap")
+if not map then return false end
+local f3=map:FindFirstChild("Floor3")
+local ar=f3 and f3:FindFirstChild("KingsRuinsArena")
+if ar and ar:FindFirstChild("Base") then return true end
+for _,floor in map:GetChildren() do
+local exit=floor:FindFirstChild("ExitRoom")
+local gate=exit and exit:FindFirstChild("Gate")
+local door=gate and gate:FindFirstChild("DoorMain")
+local prompt=door and door:FindFirstChildOfClass("ProximityPrompt")
+if prompt and prompt.Enabled and (gateTried[prompt] or 0)<3 then return true end
+end
+return false
+end
+local function stopFollow(text)
+note(text)
+task.wait(3)
+return false
+end
+local function followArrows()
+local a=CONFIG.Arrow
+if not a.Name and not a.Class then
+if not arrowNoted then
+arrowNoted=true
+note("the boss room is not loaded and CONFIG.Arrow is not set, listing arrow candidates in the console")
+scanArrowCandidates()
+end
+task.wait(2)
+return false
+end
+watchArrows()
+local began=os.clock()
+local visited={}
+local heading=nil
+local misses=0
+while running and os.clock()-began<CONFIG.ArrowFollowTimeout do
+if routeGoal() then return true end
+local r=root()
+if not r then return false end
+local best,bestDist,bestPos,bestDir=nil,math.huge,nil,nil
+for d in arrowSet do
+if d.Parent and not visited[d] then
+local pos,dir=arrowPose(d)
+if pos then
+local dist=(pos-r.Position).Magnitude
+if dist<bestDist and dist<=CONFIG.ArrowSight then best,bestDist,bestPos,bestDir=d,dist,pos,dir end
+end
+end
+end
+local target=nil
+if best then
+visited[best]=true
+misses=0
+if bestDir.Magnitude>0.1 then heading=bestDir.Unit end
+target=bestPos
+elseif heading then
+misses+=1
+if misses>CONFIG.ArrowMisses then
+return stopFollow("no arrow in sight after "..CONFIG.ArrowMisses.." steps ahead, stopped following")
+end
+target=r.Position+heading*CONFIG.ArrowStep
+else
+return stopFollow("no arrow in sight, stopped following")
+end
+local spot=groundPoint(target) or (target+Vector3.new(0,3,0))
+if inTrap(spot) then spot=safeSpot(spot,heading or Vector3.new(0,0,1)) end
+if spot then
+r.CFrame=CFrame.new(spot)
+r.AssemblyLinearVelocity=Vector3.zero
+end
+task.wait(0.4)
+end
+return stopFollow("followed arrows for "..CONFIG.ArrowFollowTimeout.." seconds without reaching the boss room")
+end
 local function bossDoorPrompt(arena)
 local doors=arena:FindFirstChild("Doors")
 local main=doors and doors:FindFirstChild("DoorMain")
@@ -2327,7 +2465,11 @@ end
 if CONFIG.ClearDungeon then
 local target=nextClearTarget()
 if not target then
-if bossStep() and bossFight() then
+if not bossStep() then
+followArrows()
+return
+end
+if bossFight() then
 note("the boss is dead, going back to the open world to queue again")
 running=false
 alive=false
