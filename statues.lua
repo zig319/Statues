@@ -56,6 +56,7 @@ PlayerCheckDelay=3,
 RateLimitWait=60,
 StayClock=20,
 UpdateUrl="",
+ReleaseRetry=6,
 DespawnMaxTries=4,
 DespawnStart=2,
 }
@@ -95,7 +96,7 @@ DespawnStart=2,
 -- Still unverified: that the mouse object it reads is the same one as LocalPlayer:GetMouse(), which is what the hook compares against.
 -- StatueFarm=true: your request, default on. ClearDungeon=false: your request, turning it on turns StatueFarm off. CollectChests=false: your request.
 -- GuiTransparency=0.2, ChestTries=2, MimicTries=2, MimicTimeout=30, MimicDash=40, MimicIframeWait=8: my picks, uncalibrated.
--- Mana Release: Character.ManaRelease is a BoolValue (dump 01_tree: true at scan time, false on StarterCharacter, and the damage script multiplies damage by 1.5 while it is true). The Release remote did not work for you, so the script now sets the value to true itself on your client every 0.5 seconds. UNVERIFIED: that only changes your client's copy of the value, so it only helps if the game reads it on the client.
+-- Mana Release: it is a Backpack tool named "Mana Release" and Data.Blessing must be "Mana Release" (boss dump 04_scripts, Mana Release.Client). Its own client script fires Backpack["Mana Release"].ServerScript.EnableA with no arguments when you click while holding it, after checks (not Knocked, Blocking, Stunned or Gripping, enough mana, a 5 second cooldown). The Release remote and writing Character.ManaRelease on your client did nothing for you, so the script now fires EnableA itself, straight from the Backpack like Height of Magic, whenever Character.ManaRelease (a BoolValue, the server sets it while the release is on, damage x1.5) is false. ReleaseRetry=6: my pick, seconds between casts, the game cooldown is 5. If two casts in a row leave it off, the next cast equips the tool first, fires, then goes back to Greed. UNVERIFIED: the server script is not in the dump, so I do not know if it accepts the call from the Backpack or what the release duration is.
 -- SuperAggro=false: your request. Instead of luring from behind the door, you walk at the statues once, then run in a circle around the nearest one at FastWalkSpeed (OrbitRadius=14 studs, OrbitLead=0.9 radians ahead of where you are each tick, both my picks) while blasting. The door guard is off in this mode.
 -- Wallless=false: your request. Client side only. Every part named Wall or WallBlock under GeneratedMap (not inside TrapStorage, dump 01_tree names: FloorN.<piece>.Wall, EventRoom.Wall, EventRoom.Doors.WallBlock, EventRoom.DoorsExtra.WallBlock) gets CanCollide, CanQuery and CanTouch off and Transparency 1, and is restored when the option is turned off. During a fight the room's Door1 and Door2 (EventRoom.Doors and DoorsExtra, UnionOperations) are hidden the same way and restored afterwards. I used properties and not a move because those doors are driven by an AnimationController, which would put a moved part back. UNVERIFIED and doubtful: if the server computes the Soltrak hits, nothing done on your client changes them.
 -- Anchor: while Wallless is on, the fight returns to the spot you stood on when it began instead of teleporting behind the door, and the same spot is where you return after a low health recovery. The spot is also saved every time the door is opened or you are backed out behind it.
@@ -1412,16 +1413,54 @@ task.wait(0.5)
 end
 end)
 task.spawn(function()
-local noted=false
+local lastFire=-1000
+local tries=0
+local blessingNoted=false
+local firedNoted=false
 while alive do
 local c=lp.Character
 local flag=c and c:FindFirstChild("ManaRelease")
-if flag and flag:IsA("BoolValue") and not flag.Value then
-flag.Value=true
-if not noted then
-noted=true
-note("Mana Release set on, this is your client's copy of the value")
+if flag and flag:IsA("BoolValue") and flag.Value==false then
+local data=lp:FindFirstChild("Data")
+local blessing=data and data:FindFirstChild("Blessing")
+local tool=findTool("Mana Release")
+local holder=tool and tool:FindFirstChild("ServerScript")
+local remote=holder and holder:FindFirstChild("EnableA")
+if blessing and blessing.Value~="Mana Release" then
+if not blessingNoted then
+blessingNoted=true
+note("Data.Blessing is "..tostring(blessing.Value)..", the game only lets Mana Release cast when it is the Mana Release blessing")
 end
+elseif remote then
+local blocked=false
+for _,n in {"Knocked","Blocking","Stunned","Gripping"} do
+local v=c:FindFirstChild(n)
+if v and v:IsA("BoolValue") and v.Value then blocked=true end
+end
+if not blocked and os.clock()-lastFire>=CONFIG.ReleaseRetry then
+if flag.Value==false and lastFire>0 then tries=tries+1 end
+lastFire=os.clock()
+if tries>=2 and not toolBusy then
+toolBusy=true
+local hum=humanoid()
+pcall(function()
+if hum then hum:EquipTool(tool) task.wait(0.3) end
+remote:FireServer()
+task.wait(0.5)
+end)
+toolBusy=false
+keepGreed()
+else
+remote:FireServer()
+end
+if not firedNoted then
+firedNoted=true
+note("casting Mana Release through its own EnableA remote")
+end
+end
+end
+else
+tries=0
 end
 task.wait(0.5)
 end
