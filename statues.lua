@@ -2086,7 +2086,6 @@ end
 chestFailed={}
 end
 else
-chestFailed={}
 note(string.format("chest %s at (%.0f, %.0f, %.0f) is taken after %.1f seconds",chest.model.Name,cp.X,cp.Y,cp.Z,os.clock()-began))
 end
 end
