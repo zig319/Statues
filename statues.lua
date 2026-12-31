@@ -50,6 +50,7 @@ HeightHold=1,
 HeightSpam=true,
 HeightSpamRate=0.5,
 DoorFailLimit=3,
+ChestFailLimit=3,
 InventoryToggle=true,
 InventoryEvery=300,
 InventoryOpenFor=2,
@@ -2001,6 +2002,7 @@ if not ok then note("mimic failed: "..tostring(err)) end
 end
 local chestSkips={}
 local chestSkipNoted=setmetatable({},{__mode="k"})
+local chestFailed={}
 local function nearSkippedChest(pos)
 for _,p in chestSkips do
 if (p-pos).Magnitude<=CONFIG.ChestSkipRadius then return true end
@@ -2018,6 +2020,7 @@ note("a trap is on top of a chest, skipping it")
 chestTries[chest.model]=999
 return
 end
+local origName=chest.model.Name
 note(string.format("collecting chest %s at (%.0f, %.0f, %.0f), try %d",chest.model.Name,cp.X,cp.Y,cp.Z,chestTries[chest.model]))
 r.CFrame=CFrame.new(spot)
 task.wait(0.4)
@@ -2049,7 +2052,41 @@ chestTries[chest.model]=999
 chest.model.Name="IgnoredChest"
 chestSkips[#chestSkips+1]=cp
 note(string.format("logged the position of the chest that would not open, %d logged",#chestSkips))
+chestFailed[#chestFailed+1]={model=chest.model,name=origName,pos=cp}
+if #chestFailed>=CONFIG.ChestFailLimit then
+note(#chestFailed.." different chests would not open in a row, toggling the inventory, casting Height of Magic and trying them again")
+if aimShared.clickInventory then
+aimShared.clickInventory()
+task.wait(CONFIG.InventoryOpenFor)
+aimShared.clickInventory()
+end
+local tool=findTool("HeightofMagic")
+local mine=humanoid()
+if tool and mine then
+if tool.Parent~=lp.Character then
+mine:EquipTool(tool)
+task.wait(0.2)
+end
+castHeight(tool)
+task.wait(1)
+holdGreed()
 else
+note("Height of Magic not found in the Backpack")
+end
+for _,f in chestFailed do
+if f.model.Parent then
+f.model.Name=f.name
+chestTries[f.model]=nil
+chestSkipNoted[f.model]=nil
+end
+for i=#chestSkips,1,-1 do
+if chestSkips[i]==f.pos then table.remove(chestSkips,i) end
+end
+end
+chestFailed={}
+end
+else
+chestFailed={}
 note(string.format("chest %s at (%.0f, %.0f, %.0f) is taken after %.1f seconds",chest.model.Name,cp.X,cp.Y,cp.Z,os.clock()-began))
 end
 end
