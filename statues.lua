@@ -49,6 +49,7 @@ HeightRetry=9.5,
 HeightHold=1,
 HeightSpam=true,
 HeightSpamRate=0.5,
+DoorFailLimit=3,
 InventoryToggle=true,
 InventoryEvery=300,
 InventoryOpenFor=2,
@@ -1552,6 +1553,7 @@ end
 end
 return fired
 end
+aimShared.clickInventory=clickInventory
 local noted=false
 while alive do
 local waited=0
@@ -2677,7 +2679,35 @@ task.wait(2)
 return
 end
 misses=0
-if not openDoor(prompt) then note("door fired but no statue appeared") task.wait(2) end
+if openDoor(prompt) then
+aimShared.doorFails=0
+else
+aimShared.doorFails=(aimShared.doorFails or 0)+1
+note("door fired but no statue appeared ("..aimShared.doorFails.." in a row)")
+if aimShared.doorFails>CONFIG.DoorFailLimit then
+aimShared.doorFails=0
+note("the door failed more than "..CONFIG.DoorFailLimit.." times, toggling the inventory and casting Height of Magic")
+if aimShared.clickInventory then
+aimShared.clickInventory()
+task.wait(CONFIG.InventoryOpenFor)
+aimShared.clickInventory()
+end
+local tool=findTool("HeightofMagic")
+local mine=humanoid()
+if tool and mine then
+if tool.Parent~=lp.Character then
+mine:EquipTool(tool)
+task.wait(0.2)
+end
+castHeight(tool)
+task.wait(1)
+holdGreed()
+else
+note("Height of Magic not found in the Backpack")
+end
+end
+task.wait(2)
+end
 end)
 if not ok then note(""..tostring(err)) task.wait(2) end
 task.wait(1)
