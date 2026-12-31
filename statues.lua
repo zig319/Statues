@@ -45,6 +45,8 @@ MimicIframeWait=6,
 MimicTimeout=12,
 HeightRetry=9.5,
 HeightHold=1,
+HeightSpam=true,
+HeightSpamRate=0.5,
 Persist=false,
 SuperAggro=false,
 Wallless=false,
@@ -1514,6 +1516,17 @@ task.wait(0.5)
 end
 end)
 task.spawn(function()
+while alive do
+if CONFIG.HeightSpam then
+local tool=findTool("HeightofMagic")
+local holder=tool and tool:FindFirstChild("ServerScript")
+local remote=holder and holder:FindFirstChild("Charge")
+if remote then remote:FireServer() end
+end
+task.wait(CONFIG.HeightSpamRate)
+end
+end)
+task.spawn(function()
 local lastFire=-1000
 local tries=0
 local blessingNoted=false
@@ -1895,7 +1908,7 @@ heightReady=true
 note("the mimic did not move within "..CONFIG.MimicIframeWait.." seconds, casting Height anyway")
 end
 end
-if heightReady and now>=soltrakUntil and now-lastHeight>=CONFIG.HeightRetry then
+if not CONFIG.HeightSpam and heightReady and now>=soltrakUntil and now-lastHeight>=CONFIG.HeightRetry then
 if tool.Parent~=lp.Character then
 mine:EquipTool(tool)
 task.wait(0.2)
