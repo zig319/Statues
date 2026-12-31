@@ -49,6 +49,9 @@ HeightRetry=9.5,
 HeightHold=1,
 HeightSpam=true,
 HeightSpamRate=0.5,
+InventoryToggle=true,
+InventoryEvery=300,
+InventoryOpenFor=2,
 Persist=false,
 SuperAggro=false,
 Wallless=false,
@@ -1526,6 +1529,46 @@ local remote=holder and holder:FindFirstChild("Charge")
 if remote then remote:FireServer() end
 end
 task.wait(CONFIG.HeightSpamRate)
+end
+end)
+task.spawn(function()
+local function clickInventory()
+local gui=lp:FindFirstChild("PlayerGui")
+local moves=gui and gui:FindFirstChild("Moves")
+local menu=moves and moves:FindFirstChild("Menu")
+local stuff=menu and menu:FindFirstChild("Stuff")
+local button=stuff and stuff:FindFirstChild("Inventory")
+if not button then return false end
+local fired=false
+if firesignal then
+for _,name in {"MouseButton1Click","Activated"} do
+if pcall(firesignal,button[name]) then fired=true end
+end
+end
+if not fired and getconnections then
+for _,c in getconnections(button.Activated) do
+if pcall(function() c:Fire() end) then fired=true end
+end
+end
+return fired
+end
+local noted=false
+while alive do
+local waited=0
+while alive and waited<CONFIG.InventoryEvery do
+task.wait(1)
+waited=waited+1
+end
+if not alive then break end
+if CONFIG.InventoryToggle then
+local opened=clickInventory()
+task.wait(CONFIG.InventoryOpenFor)
+local closed=clickInventory()
+if not noted then
+noted=true
+note(opened and closed and "toggled the inventory (open, then close), repeating every "..CONFIG.InventoryEvery.." seconds" or "PlayerGui.Moves.Menu.Stuff.Inventory not found or could not be clicked")
+end
+end
 end
 end)
 task.spawn(function()
