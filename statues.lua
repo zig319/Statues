@@ -1663,6 +1663,27 @@ end
 return best
 end
 local gateTried=setmetatable({},{__mode="k"})
+local roomVisits=setmetatable({},{__mode="k"})
+local function pendingRoom()
+local map=workspace:FindFirstChild("GeneratedMap")
+if not map then return nil end
+local r=root()
+local best,bd=nil,nil
+for _,floor in map:GetChildren() do
+if string.match(floor.Name,"^Floor%d+$") then
+for _,room in floor:GetChildren() do
+if room.Name=="EventRoom" and not clearedRooms[room] and (roomVisits[room] or 0)<3 then
+local complete=room:FindFirstChild("Complete")
+if not (complete and complete.Value) then
+local d=r and (room:GetPivot().Position-r.Position).Magnitude or 0
+if not bd or d<bd then best,bd=room,d end
+end
+end
+end
+end
+end
+return best
+end
 local function rememberBossRoom()
 local map=workspace:FindFirstChild("GeneratedMap")
 local floor3=map and map:FindFirstChild("Floor3")
@@ -2568,6 +2589,28 @@ return
 end
 if CONFIG.ClearDungeon then
 local target=nextClearTarget()
+if not target and not bossReached then
+local pend=pendingRoom()
+if pend then
+roomVisits[pend]=(roomVisits[pend] or 0)+1
+note("no door loaded but an event room is not done yet, going to it before the boss ("..roomVisits[pend].."/3)")
+local rr=root()
+if rr then
+local at=pend:GetPivot().Position+Vector3.new(0,6,0)
+local plat=Instance.new("Part")
+plat.Anchored=true
+plat.Transparency=1
+plat.Size=Vector3.new(30,1,30)
+plat.CFrame=CFrame.new(at-Vector3.new(0,3.5,0))
+plat.Parent=workspace
+rr.CFrame=CFrame.new(at)
+rr.AssemblyLinearVelocity=Vector3.zero
+task.wait(4)
+plat:Destroy()
+end
+return
+end
+end
 if not target then
 if not bossStep() then
 followArrows()
