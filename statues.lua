@@ -39,6 +39,7 @@ ClearDungeon=false,
 CollectChests=false,
 GuiTransparency=0.2,
 ChestTries=2,
+ChestTimeout=8,
 MimicTries=2,
 MimicDash=40,
 MimicIframeWait=6,
@@ -1944,20 +1945,30 @@ end
 note("collecting a chest")
 r.CFrame=CFrame.new(spot)
 task.wait(0.4)
-if fireproximityprompt then fireproximityprompt(chest.prompt) end
-local began=os.clock()
 local claimed=chest.model:FindFirstChild("Claimed")
 local function taken()
 return not chest.model.Parent or not chest.prompt.Enabled or (claimed and claimed.Value)
 end
-while os.clock()-began<2 and not taken() do task.wait(0.2) end
-if not taken() then
+local began=os.clock()
+local held=false
+while running and not taken() and os.clock()-began<CONFIG.ChestTimeout do
+if fireproximityprompt then fireproximityprompt(chest.prompt) end
+local waited=os.clock()
+while os.clock()-waited<2 and not taken() do task.wait(0.2) end
+if not taken() and not held and os.clock()-began<CONFIG.ChestTimeout then
+held=true
 pcall(function()
 chest.prompt:InputHoldBegin()
 task.wait(chest.prompt.HoldDuration+0.1)
 chest.prompt:InputHoldEnd()
 end)
 task.wait(0.5)
+end
+end
+if not taken() then
+note("a chest did not open within "..CONFIG.ChestTimeout.." seconds, ignoring it from now on")
+chestTries[chest.model]=999
+chest.model.Name="IgnoredChest"
 end
 end
 local function takeChest(chest)
