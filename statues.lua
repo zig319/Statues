@@ -40,6 +40,7 @@ CollectChests=false,
 GuiTransparency=0.2,
 ChestTries=2,
 ChestTimeout=8,
+ChestSkipRadius=5,
 MimicTries=2,
 MimicDash=40,
 MimicIframeWait=6,
@@ -1932,17 +1933,26 @@ pcall(holdGreed)
 toolBusy=false
 if not ok then note("mimic failed: "..tostring(err)) end
 end
+local chestSkips={}
+local chestSkipNoted=setmetatable({},{__mode="k"})
+local function nearSkippedChest(pos)
+for _,p in chestSkips do
+if (p-pos).Magnitude<=CONFIG.ChestSkipRadius then return true end
+end
+return false
+end
 local function takeChestInner(chest)
 chestTries[chest.model]=(chestTries[chest.model] or 0)+1
 local r=root()
 if not r then return end
-local spot=chest.part.Position+Vector3.new(0,3,0)
+local cp=chest.part.Position
+local spot=cp+Vector3.new(0,3,0)
 if inTrap(spot) then
 note("a trap is on top of a chest, skipping it")
 chestTries[chest.model]=999
 return
 end
-note("collecting a chest")
+note(string.format("collecting chest %s at (%.0f, %.0f, %.0f), try %d",chest.model.Name,cp.X,cp.Y,cp.Z,chestTries[chest.model]))
 r.CFrame=CFrame.new(spot)
 task.wait(0.4)
 local claimed=chest.model:FindFirstChild("Claimed")
@@ -1966,9 +1976,15 @@ task.wait(0.5)
 end
 end
 if not taken() then
-note("a chest did not open within "..CONFIG.ChestTimeout.." seconds, ignoring it from now on")
+local rr=root()
+local dist=rr and (rr.Position-cp).Magnitude or -1
+note(string.format("chest %s at (%.0f, %.0f, %.0f) did not open within %s seconds (prompt enabled %s, claimed %s, you are %.0f studs away), ignoring it from now on",chest.model.Name,cp.X,cp.Y,cp.Z,tostring(CONFIG.ChestTimeout),tostring(chest.prompt.Enabled),tostring(claimed and claimed.Value),dist))
 chestTries[chest.model]=999
 chest.model.Name="IgnoredChest"
+chestSkips[#chestSkips+1]=cp
+note(string.format("logged the position of the chest that would not open, %d logged",#chestSkips))
+else
+note(string.format("chest %s at (%.0f, %.0f, %.0f) is taken after %.1f seconds",chest.model.Name,cp.X,cp.Y,cp.Z,os.clock()-began))
 end
 end
 local function takeChest(chest)
@@ -2003,7 +2019,15 @@ local center=m:FindFirstChild("Center")
 local prompt=center and center:FindFirstChildOfClass("ProximityPrompt")
 local claimed=m:FindFirstChild("Claimed")
 if prompt and prompt.Enabled and not (claimed and claimed.Value) and (chestTries[m] or 0)<CONFIG.ChestTries then
+if nearSkippedChest(center.Position) then
+if not chestSkipNoted[m] then
+chestSkipNoted[m]=true
+local sp=center.Position
+note(string.format("skipping chest %s at (%.0f, %.0f, %.0f), it is within %s studs of a chest that would not open",m.Name,sp.X,sp.Y,sp.Z,tostring(CONFIG.ChestSkipRadius)))
+end
+else
 options[#options+1]={model=m,part=center,prompt=prompt,pos=center.Position}
+end
 end
 end
 end
