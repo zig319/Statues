@@ -2,6 +2,7 @@ getgenv().sakuraSource=[===[
 -- SAKURA VARIANT: same script as statues.lua with a different loadout, from the 2027-01-01 dump (Data.Blessing=ConquerorsHaki, Data.RightWeapon=SakuraBlossom).
 -- Blessing: Backpack.ConquerorsArmament.ServerScript.EnableA:FireServer() with no arguments (its Client script, 49 mana, 30 s cooldown). It is recast whenever Character.ArmamentConquerors is false. The effect of the move is server side and not in the dump.
 -- Weapon: Backpack.SakuraBlossom.SwordScript.Activate:FireServer() is M1 in katana mode (M1Type=1), .M2Charge:FireServer() is M2 (250 mana, 5 s cooldown). Melee range and whether Activate works while another tool is held are NOT in the dump, so the script stands SwordStand studs from the target and keeps the sword equipped for SwordBurst seconds at a time, with Greed between bursts (GreedGap).
+-- Soltrak is still used exactly as in the first script (Charge once, then Blast every tick, mouse redirect on), the sword M1 swings alongside it.
 -- Separate files: statues_sakura.lua and statues_sakura_config.json, so it does not overwrite the first script.
 local players=game:GetService("Players")
 local runService=game:GetService("RunService")
@@ -845,6 +846,51 @@ end
 end
 return st
 end
+local function newSoltrak()
+local tool=findTool("Soltrak")
+local remotes=tool and tool:FindFirstChild("ServerScript")
+local charge=remotes and remotes:FindFirstChild("Charge")
+local blast=remotes and remotes:FindFirstChild("Blast")
+local shoot=remotes and remotes:FindFirstChild("Shoot")
+if not charge or not blast then
+note("Soltrak was not found in the Backpack, fighting with the sword only")
+return nil
+end
+wrapUpdateMouse(remotes)
+local st={}
+function st.blast(hrp)
+if not hrp then return end
+aimShared.point=hrp.Position
+aimShared.part=hrp
+blast:FireServer(hrp.Position)
+end
+function st.charge(hrp,greed)
+local hum=humanoid()
+if not hum or not hrp then return end
+aimShared.point=hrp.Position
+aimShared.part=hrp
+hum:EquipTool(tool)
+task.wait(0.5)
+charge:FireServer()
+local holdUntil=os.clock()+CONFIG.HoldBlast
+while running and os.clock()<holdUntil do
+st.blast(hrp)
+task.wait(0.125)
+end
+hum:EquipTool(greed)
+end
+function st.release(hrp,greed)
+local hum=humanoid()
+if not hum or not hrp or not shoot then return end
+hum:EquipTool(tool)
+task.wait(0.5)
+st.blast(hrp)
+shoot:FireServer(hrp.Position)
+task.wait(3.2)
+hum:EquipTool(greed)
+end
+return st
+end
 local function fightInner(prompt,clear)
 local needed=clear and 1 or 2
 local superAggro=CONFIG.SuperAggro
@@ -920,14 +966,33 @@ local target=pickTarget()
 if not target then return true end
 guard=nil
 local melee=newMelee(sword,greed,superAggro,true)
+local sol=newSoltrak()
 local began=os.clock()
 local ok,err=pcall(function()
+if sol then
+while toolBusy and running do task.wait(0.1) end
+toolBusy=true
+local tgt=pickTarget()
+local th=tgt and tgt:FindFirstChild("HumanoidRootPart")
+local okc,errc=pcall(sol.charge,th,greed)
+toolBusy=false
+if not okc then note("Soltrak charge failed: "..tostring(errc)) end
+end
 while running and #statues()>=needed and healthy() and os.clock()-began<60 do
 local t=pickTarget()
 local hrp=t and t.Parent and t:FindFirstChild("HumanoidRootPart")
 if not hrp then break end
 melee.tick(hrp)
+if sol then sol.blast(hrp) end
 task.wait(0.125)
+end
+if sol and running and #statues()>=needed and healthy() then
+while toolBusy and running do task.wait(0.1) end
+toolBusy=true
+local t=pickTarget()
+local hrp=t and t:FindFirstChild("HumanoidRootPart")
+pcall(sol.release,hrp,greed)
+toolBusy=false
 end
 end)
 melee.greed()
@@ -1513,6 +1578,34 @@ end
 task.wait(0.1)
 end
 end)
+if not getgenv().statueMouseHooked then
+if hookmetamethod and getcallingscript and checkcaller and newcclosure then
+getgenv().statueMouseHooked=true
+local mouse=lp:GetMouse()
+local old
+old=hookmetamethod(game,"__index",newcclosure(function(self,key)
+if aimShared.point and self==mouse and not checkcaller() then
+local cs=getcallingscript()
+local tool=cs and cs.Parent
+if cs and cs.Name=="Client" and tool and tool.Name=="Soltrak" then
+if key=="Hit" or key=="hit" then return CFrame.new(aimShared.point) end
+if key=="Target" then return aimShared.part end
+if key=="UnitRay" then
+local origin=workspace.CurrentCamera.CFrame.Position
+return Ray.new(origin,(aimShared.point-origin).Unit)
+end
+if key=="X" or key=="Y" then
+local v=workspace.CurrentCamera:WorldToScreenPoint(aimShared.point)
+return math.floor(key=="X" and v.X or v.Y)
+end
+end
+end
+return old(self,key)
+end))
+else
+note("hookmetamethod, getcallingscript, checkcaller or newcclosure is missing, the game's own Soltrak bullets will not be redirected to the statues")
+end
+end
 task.spawn(function()
 while alive do
 local remote=potionRemote("iFrame")
@@ -1915,12 +2008,16 @@ local sword=findSword()
 local greedTool=lp.Backpack:FindFirstChild("Greed") or (lp.Character and lp.Character:FindFirstChild("Greed"))
 local melee=nil
 local swordUntil=0
+local solMimic=nil
 if sword and greedTool and sword:FindFirstChild("SwordScript") then
 melee=newMelee(sword,greedTool,true)
+solMimic=newSoltrak()
+local h0=mimic:FindFirstChild("HumanoidRootPart")
+if solMimic and h0 then pcall(solMimic.charge,h0,greedTool) end
 else
 note(CONFIG.SwordName.." or Greed was not found, the mimic fight uses Height of Magic only")
 end
-note("swinging at the mimic with "..CONFIG.SwordName..", Height of Magic once it has moved")
+note("blasting the mimic with Soltrak and swinging "..CONFIG.SwordName..", Height of Magic once it has moved")
 local startedAt=os.clock()
 local heightUntil=0
 local heightReady=false
@@ -1937,6 +2034,7 @@ local me=root()
 local mine=humanoid()
 if not me or not mine then return end
 local now=os.clock()
+if solMimic then solMimic.blast(h) end
 if melee and not (CONFIG.HeightSpam==false and heightReady and now-lastHeight<CONFIG.HeightHold) then melee.tick(h) end
 if not heightReady then
 if openedAt and (h.Position-openedAt).Magnitude>3 then
@@ -2394,6 +2492,7 @@ local greed=c:FindFirstChild("Greed") or lp.Backpack:FindFirstChild("Greed")
 if not sword or not greed then note(CONFIG.SwordName.." and Greed must both be in the Backpack") return false end
 if not sword:FindFirstChild("SwordScript") then note(CONFIG.SwordName..".SwordScript not found") return false end
 local melee=newMelee(sword,greed,true,true)
+local sol=newSoltrak()
 watchCollapse()
 collapse=nil
 local center,radius=arenaInfo()
@@ -2454,11 +2553,18 @@ seenAlive=false
 note("boss found: "..b.Name)
 end
 if not bossDead(b) then
+local hrp=b:FindFirstChild("HumanoidRootPart")
 if not seenAlive then
 seenAlive=true
+if sol and hrp then
+while toolBusy and running do task.wait(0.1) end
+toolBusy=true
+pcall(sol.charge,hrp,greed)
+toolBusy=false
 end
-local hrp=b:FindFirstChild("HumanoidRootPart")
+end
 if hrp then
+if sol then sol.blast(hrp) end
 if dodging then
 melee.greed()
 else
