@@ -3,6 +3,7 @@ getgenv().sakuraSource=[===[
 -- Blessing: Backpack.ConquerorsArmament.ServerScript.EnableA:FireServer() with no arguments (its Client script, 49 mana, 30 s cooldown). It is recast whenever Character.ArmamentConquerors is false. The effect of the move is server side and not in the dump.
 -- Weapon: Backpack.SakuraBlossom.SwordScript.Activate:FireServer() is M1 in katana mode (M1Type=1), .M2Charge:FireServer() is M2 (250 mana, 5 s cooldown). Melee range and whether Activate works while another tool is held are NOT in the dump, so the script stands SwordStand studs from the target and keeps the sword equipped for SwordBurst seconds at a time, with Greed between bursts (GreedGap).
 -- Soltrak is still used exactly as in the first script (Charge once, then Blast every tick, mouse redirect on), the sword M1 swings alongside it.
+-- Soltrak stays on once charged, so Charge is fired once per character and Blast every tick after that. HoldSword=true keeps the sword in hand the whole fight, M1 every tick, and the position circles the target every tick so you are always moving.
 -- Separate files: statues_sakura.lua and statues_sakura_config.json, so it does not overwrite the first script.
 local players=game:GetService("Players")
 local runService=game:GetService("RunService")
@@ -57,7 +58,8 @@ HeightSpamRate=0.5,
 SwordName="SakuraBlossom",
 SwordStand=4,
 SwordSpin=0.35,
-SwordSwing=0.45,
+SwordSwing=0.1,
+HoldSword=true,
 SwordBurst=3,
 GreedGap=0.5,
 UseM2=true,
@@ -803,6 +805,15 @@ local rr=root()
 if not hum or not rr or not hrp then return end
 aimShared.point=hrp.Position
 aimShared.part=hrp
+if CONFIG.HoldSword and not st.onSword then
+if manage and toolBusy then return end
+if manage then toolBusy=true end
+st.onSword=true
+st.phaseEnd=math.huge
+hum:EquipTool(sword)
+task.wait(0.35)
+katana()
+end
 if st.onSword and now>=st.phaseEnd then
 st.onSword=false
 st.phaseEnd=now+CONFIG.GreedGap
@@ -846,6 +857,7 @@ end
 end
 return st
 end
+local solCharged=setmetatable({},{__mode="k"})
 local function newSoltrak()
 local tool=findTool("Soltrak")
 local remotes=tool and tool:FindFirstChild("ServerScript")
@@ -867,6 +879,9 @@ end
 function st.charge(hrp,greed)
 local hum=humanoid()
 if not hum or not hrp then return end
+local char=lp.Character
+if solCharged[char] then return end
+solCharged[char]=true
 aimShared.point=hrp.Position
 aimShared.part=hrp
 hum:EquipTool(tool)
@@ -965,7 +980,7 @@ end
 local target=pickTarget()
 if not target then return true end
 guard=nil
-local melee=newMelee(sword,greed,superAggro,true)
+local melee=newMelee(sword,greed,true,true)
 local sol=newSoltrak()
 local began=os.clock()
 local ok,err=pcall(function()
@@ -985,14 +1000,6 @@ if not hrp then break end
 melee.tick(hrp)
 if sol then sol.blast(hrp) end
 task.wait(0.125)
-end
-if sol and running and #statues()>=needed and healthy() then
-while toolBusy and running do task.wait(0.1) end
-toolBusy=true
-local t=pickTarget()
-local hrp=t and t:FindFirstChild("HumanoidRootPart")
-pcall(sol.release,hrp,greed)
-toolBusy=false
 end
 end)
 melee.greed()
