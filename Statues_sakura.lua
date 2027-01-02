@@ -80,6 +80,8 @@ OrbitLead=0.9,
 BossPhaseWait=30,
 BossDoorWait=10,
 BossDoorTries=5,
+BossDoorResetAfter=10,
+BossDoorWalkTime=6,
 BossDoorRecheck=8,
 BossRoomWait=10,
 Arrow={Flip=false},
@@ -2464,16 +2466,41 @@ note("no boss door prompt found, fighting without opening one")
 elseif not fireproximityprompt then
 note("fireproximityprompt is missing, cannot open the boss door")
 else
-for _=1,CONFIG.BossDoorTries do
-if not running or not prompt.Parent or not prompt.Enabled then break end
+while running and prompt.Parent and prompt.Enabled and (aimShared.bossDoorAttempts or 0)<CONFIG.BossDoorResetAfter do
+aimShared.bossDoorAttempts=(aimShared.bossDoorAttempts or 0)+1
+local n=aimShared.bossDoorAttempts
+if n<=CONFIG.BossDoorTries then
 stand(prompt.Parent.Position+Vector3.new(0,3,0))
 task.wait(0.5)
 fireproximityprompt(prompt)
+else
+note("boss door attempt "..n.." of "..CONFIG.BossDoorResetAfter..", walking to the door and interacting")
+stand(prompt.Parent.Position+prompt.Parent.CFrame.LookVector*12+Vector3.new(0,3,0))
+task.wait(0.4)
+local mine=humanoid()
+local walkStart=os.clock()
+while running and mine and os.clock()-walkStart<CONFIG.BossDoorWalkTime do
+local rr=root()
+if not rr or (Vector3.new(rr.Position.X,0,rr.Position.Z)-Vector3.new(prompt.Parent.Position.X,0,prompt.Parent.Position.Z)).Magnitude<=5 then break end
+mine:MoveTo(prompt.Parent.Position)
+task.wait(0.2)
+end
+fireproximityprompt(prompt)
+task.wait(0.3)
+pcall(function()
+prompt:InputHoldBegin()
+task.wait(prompt.HoldDuration+0.1)
+prompt:InputHoldEnd()
+end)
+end
 local began=os.clock()
 while running and prompt.Parent and prompt.Enabled and os.clock()-began<2 do task.wait(0.2) end
 end
 if prompt.Parent and prompt.Enabled then
-note("the boss door prompt is still on after "..CONFIG.BossDoorTries.." tries, fighting anyway")
+if (aimShared.bossDoorAttempts or 0)>=CONFIG.BossDoorResetAfter then
+note("the boss door would not open after "..CONFIG.BossDoorResetAfter.." tries, resetting")
+aimShared.bossDoorReset=true
+end
 else
 note("the boss door is open")
 end
@@ -2515,7 +2542,10 @@ local result=false
 local ok,err=pcall(function()
 local home=groundPoint(Vector3.new(center.X,center.Y+8,center.Z))
 anchor=CFrame.new(home or (center+Vector3.new(0,5,0)))
+aimShared.bossDoorAttempts=0
+aimShared.bossDoorReset=false
 openBossDoor()
+if aimShared.bossDoorReset then result=true return end
 local lastDoorCheck=os.clock()
 local started=os.clock()
 local boss=nil
@@ -2597,6 +2627,7 @@ lastDoorCheck=os.clock()
 bossDoorHandled=false
 note("no boss yet, checking the boss door again")
 openBossDoor()
+if aimShared.bossDoorReset then result=true return end
 end
 end
 if not seenAlive and now-started>=CONFIG.BossFindTimeout then
@@ -2743,7 +2774,7 @@ followArrows()
 return
 end
 if bossFight() then
-note("the boss is dead, going back to the open world to queue again")
+note(aimShared.bossDoorReset and "the boss door would not open, going back to the open world to queue again" or "the boss is dead, going back to the open world to queue again")
 running=false
 alive=false
 task.spawn(returnToOpenWorld)
