@@ -24,6 +24,7 @@ NearDoor=40,
 LureTries=5,
 NearWait=8,
 PotionRetry={Ambrosia=5,IchorChalice=5,HealthPotion=1.5},
+RecoverPotionRetry=0.3,
 Spec={Path="Players.LocalPlayer.Character.SS.ServerScript.EnableSS",Args={},Retry=10},
 GreedCheck=3,
 FastWalkSpeed=100,
@@ -387,7 +388,7 @@ if slot and slot.Value~="" then list[#list+1]=slot.Value end
 end
 return list
 end
-local function usePotion(item)
+local function usePotion(item,force)
 local data=lp:FindFirstChild("Data")
 local key,remote,arg
 if item=="Ambrosia" or item=="IchorChalice" then
@@ -404,7 +405,8 @@ return false
 end
 if not remote then return false end
 local now=os.clock()
-if lastPotion[item] and now-lastPotion[item]<CONFIG.PotionRetry[key] then return false end
+local gap=force and CONFIG.RecoverPotionRetry or CONFIG.PotionRetry[key]
+if lastPotion[item] and now-lastPotion[item]<gap then return false end
 lastPotion[item]=now
 if arg then remote:FireServer(arg) else remote:FireServer() end
 return true
@@ -488,6 +490,39 @@ while running and os.clock()-began<CONFIG.RecoverTimeout do
 local cur,max=health()
 if cur==nil or cur>=max*CONFIG.RecoverTo then return true end
 task.wait(0.5)
+end
+if running then note("health did not recover within "..CONFIG.RecoverTimeout.." seconds, stopped") end
+return false
+end
+local recoverState={on=false}
+local function needRecovery()
+local cur,max=health()
+if cur==nil then return false end
+if recoverState.on then
+if cur>=max*CONFIG.RecoverTo then
+recoverState.on=false
+note("health is back over "..math.floor(CONFIG.RecoverTo*100).."%, using the sword again")
+end
+elseif cur<=CONFIG.AbortBelow then
+recoverState.on=true
+note("health is under "..CONFIG.AbortBelow..", holding Greed, Soltrak only and spamming potions until "..math.floor(CONFIG.RecoverTo*100).."%")
+end
+return recoverState.on
+end
+local function spamPotions()
+for _,item in equippedPotions() do
+usePotion(item,true)
+end
+end
+local function recoverInPlace()
+local began=os.clock()
+while running and os.clock()-began<CONFIG.RecoverTimeout do
+if not needRecovery() then return true end
+local hum=humanoid()
+local greed=findTool("Greed")
+if hum and greed and greed.Parent~=lp.Character then hum:EquipTool(greed) end
+spamPotions()
+task.wait(0.15)
 end
 if running then note("health did not recover within "..CONFIG.RecoverTimeout.." seconds, stopped") end
 return false
@@ -808,6 +843,11 @@ local now=os.clock()
 local hum=humanoid()
 local rr=root()
 if not hum or not rr or not hrp then return end
+if needRecovery() then
+st.greed()
+spamPotions()
+return
+end
 aimShared.point=hrp.Position
 aimShared.part=hrp
 if CONFIG.HoldSword and not st.onSword then
@@ -998,7 +1038,7 @@ local okc,errc=pcall(sol.charge,th,greed)
 toolBusy=false
 if not okc then note("Soltrak charge failed: "..tostring(errc)) end
 end
-while running and #statues()>=needed and healthy() and os.clock()-began<60 do
+while running and #statues()>=needed and os.clock()-began<60 do
 local t=pickTarget()
 local hrp=t and t.Parent and t:FindFirstChild("HumanoidRootPart")
 if not hrp then break end
@@ -2061,7 +2101,6 @@ if not mimic.Parent or not h or (mh and mh.Health<=0) then
 note("the mimic is dead")
 return
 end
-if not healthy() then return end
 local me=root()
 local mine=humanoid()
 if not me or not mine then return end
@@ -2631,7 +2670,7 @@ if dodging then
 melee.greed()
 else
 melee.tick(hrp)
-if CONFIG.BossSpec and now-lastSpec>=CONFIG.SpecEvery then
+if CONFIG.BossSpec and not recoverState.on and now-lastSpec>=CONFIG.SpecEvery then
 local park=lp.PlayerGui:FindFirstChild("Parkour")
 local holder=park and park:FindFirstChild("Script")
 local specRemote=holder and holder:FindFirstChild("SakuraBlossom")
@@ -2746,10 +2785,9 @@ if cur==nil and not healthNoted then
 healthNoted=true
 note("Character.Health not found, the health guard is off")
 end
-if hum and hum.Health>0 and not healthy() then
+if hum and hum.Health>0 and not healthy() and #list<(CONFIG.ClearDungeon and 1 or 2) then
 skipIn=false
-note("health is under "..CONFIG.AbortBelow..", going back to the dungeon start to recover")
-if not recoverAtStart() then running=false end
+if not recoverInPlace() then running=false end
 return
 end
 local need=CONFIG.ClearDungeon and 1 or 2
