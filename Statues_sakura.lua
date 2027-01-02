@@ -1318,12 +1318,13 @@ local fired=false
 for _,name in {"MouseButton1Down","MouseButton1Click","Activated"} do
 if getconnections then
 for _,c in getconnections(button[name]) do
-c:Fire()
-fired=true
+if pcall(function() c:Fire() end) then fired=true end
 end
-elseif firesignal then
-firesignal(button[name])
-fired=true
+end
+end
+if not fired and firesignal then
+for _,name in {"MouseButton1Down","MouseButton1Click","Activated"} do
+if pcall(firesignal,button[name]) then fired=true end
 end
 end
 return fired
@@ -1520,20 +1521,31 @@ openWorldMode()
 return
 end
 task.spawn(function()
+local startedAt=os.clock()
+local voted=0
+local missingNoted=false
 while alive do
 local gui=lp:FindFirstChild("PlayerGui")
 local panel=gui and gui:FindFirstChild("SetDifficulty")
 local frame=panel and panel:FindFirstChild("DifficultyFrame")
-local votes=workspace:FindFirstChild("DifficultyVotes")
-local done=votes and votes:FindFirstChild("VoteComplete")
-if frame and panel.Enabled and frame.Visible and not (done and done.Value) then
-if pressButton(frame:FindFirstChild(CONFIG.Difficulty)) then
-task.wait(0.3)
-pressButton(frame:FindFirstChild("Vote"))
+if frame and panel.Enabled and frame.Visible then
+local pick=frame:FindFirstChild(CONFIG.Difficulty)
+local vote=frame:FindFirstChild("Vote")
+local a=pressButton(pick)
+task.wait(0.6)
+local b=pressButton(vote)
+voted=voted+1
+if voted==1 or voted%5==0 then
+note("voting for "..CONFIG.Difficulty.." (press "..voted..", difficulty button "..tostring(a)..", vote button "..tostring(b)..")")
 end
-task.wait(2)
+task.wait(1.4)
+else
+if not frame and not missingNoted and os.clock()-startedAt>30 then
+missingNoted=true
+note("the SetDifficulty panel has not shown up after 30 seconds")
 end
 task.wait(0.5)
+end
 end
 end)
 task.spawn(function()
