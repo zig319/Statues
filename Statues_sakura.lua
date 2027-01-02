@@ -1521,25 +1521,33 @@ openWorldMode()
 return
 end
 task.spawn(function()
+local sent=0
 local startedAt=os.clock()
-local voted=0
 local missingNoted=false
 while alive do
 local gui=lp:FindFirstChild("PlayerGui")
 local panel=gui and gui:FindFirstChild("SetDifficulty")
 local frame=panel and panel:FindFirstChild("DifficultyFrame")
-if frame and panel.Enabled and frame.Visible then
-local pick=frame:FindFirstChild(CONFIG.Difficulty)
-local vote=frame:FindFirstChild("Vote")
-local a=pressButton(pick)
-task.wait(0.6)
-local b=pressButton(vote)
-voted=voted+1
-if voted==1 or voted%5==0 then
-note("voting for "..CONFIG.Difficulty.." (press "..voted..", difficulty button "..tostring(a)..", vote button "..tostring(b)..")")
-end
-task.wait(1.4)
+local open=frame and panel.Enabled and frame.Visible
+if open then
+if sent<12 then
+sent=sent+1
+local rs=game:GetService("ReplicatedStorage"):FindFirstChild("Remotes")
+local remote=rs and rs:FindFirstChild("VoteDifficulty")
+if remote then
+remote:FireServer(CONFIG.Difficulty)
+if sent==1 then note("voted "..CONFIG.Difficulty.." through ReplicatedStorage.Remotes.VoteDifficulty") end
 else
+if sent==1 then note("VoteDifficulty remote not found, clicking the buttons instead") end
+if pressButton(frame:FindFirstChild(CONFIG.Difficulty)) then
+task.wait(0.6)
+pressButton(frame:FindFirstChild("Vote"))
+end
+end
+end
+task.wait(2)
+else
+sent=0
 if not frame and not missingNoted and os.clock()-startedAt>30 then
 missingNoted=true
 note("the SetDifficulty panel has not shown up after 30 seconds")
