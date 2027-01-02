@@ -81,6 +81,9 @@ BossPhaseWait=30,
 BossDoorWait=10,
 BossDoorTries=5,
 BossDoorResetAfter=10,
+BossSpec=true,
+SpecEvery=20.5,
+SpecMana=1000,
 BossDoorWalkTime=6,
 BossDoorRecheck=8,
 BossRoomWait=10,
@@ -2567,6 +2570,8 @@ aimShared.bossDoorReset=false
 openBossDoor()
 if aimShared.bossDoorReset then result=true return end
 local lastDoorCheck=os.clock()
+local lastSpec=0
+local specNoted=false
 local started=os.clock()
 local boss=nil
 local seenAlive=false
@@ -2626,6 +2631,23 @@ if dodging then
 melee.greed()
 else
 melee.tick(hrp)
+if CONFIG.BossSpec and now-lastSpec>=CONFIG.SpecEvery then
+local park=lp.PlayerGui:FindFirstChild("Parkour")
+local holder=park and park:FindFirstChild("Script")
+local specRemote=holder and holder:FindFirstChild("SakuraBlossom")
+local specs=park and park:FindFirstChild("Specs")
+local reload=specs and specs:FindFirstChild("SpecReload")
+local mana=data:FindFirstChild("Mana")
+local held=lp.Character and lp.Character:FindFirstChild(CONFIG.SwordName)
+if specRemote and held and mana and mana.Value>=CONFIG.SpecMana and (not reload or reload.Value==0) then
+lastSpec=now
+specRemote:FireServer(hrp.Position)
+if not specNoted then
+specNoted=true
+note("using the "..CONFIG.SwordName.." spec (V) on the boss through PlayerGui.Parkour.Script.SakuraBlossom, about every "..CONFIG.SpecEvery.." seconds")
+end
+end
+end
 end
 end
 elseif seenAlive then
